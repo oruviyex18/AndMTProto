@@ -7,8 +7,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +35,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -117,7 +121,20 @@ fun LogSheet(onDismiss: () -> Unit) {
         scroll.scrollTo(scroll.maxValue)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Short enough that the sheet stays below the status bar (its padding is fixed, see
+    // below): the rest of the sheet takes about 400 dp.
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val logHeight = (windowHeight - 400.dp).coerceIn(160.dp, 420.dp)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        // Fixed padding: with the default one, which follows the sheet's distance from
+        // the top of the screen, a quick fling up on the log set the sheet bouncing up
+        // and down without end (Material3 1.4.0; seen on a Redmi, Android 13, on
+        // 29 Nov 2026): the padding changed its height, a new height
+        // moved its top position, and it settled again.
+        contentWindowInsets = { WindowInsets.navigationBars },
+    ) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.logs), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -135,7 +152,7 @@ fun LogSheet(onDismiss: () -> Unit) {
                 shown.ifEmpty { stringResource(R.string.logs_empty) },
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = logHeight)
                     .verticalScroll(scroll),
                 fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp,
             )
