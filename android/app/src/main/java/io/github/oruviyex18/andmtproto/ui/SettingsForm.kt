@@ -1,5 +1,6 @@
 package io.github.oruviyex18.andmtproto.ui
 
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -92,8 +93,12 @@ fun SettingsForm(draft: SettingsDraft, onChange: (SettingsDraft) -> Unit, onShow
             Field(draft.port, R.string.port, Modifier.weight(1f), number = true) { onChange(draft.copy(port = it)) }
         }
         if (!isLoopbackHost(s.host)) {
+            // Targeting API 37, the app has no local network access on Android 17+
+            // (no ACCESS_LOCAL_NETWORK, to keep the permissions as they are): other
+            // devices can't reach the proxy, whatever address it listens on.
+            val lanBlocked = Build.VERSION.SDK_INT >= 37
             Text(
-                stringResource(R.string.host_exposed),
+                stringResource(if (lanBlocked) R.string.host_lan_blocked else R.string.host_exposed),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
             )
