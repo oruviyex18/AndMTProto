@@ -180,7 +180,10 @@ class ProxyService : Service() {
             freshPickNext = false
             ProxyCore.forgetCfPick()
         }
-        if (ProxyCore.start(this, current) != null) {
+        val startOn = network ?: connectivity.activeNetwork
+        val h2OffHere = current.h2 && startOn != null && h2Off.on(startOn, SystemClock.elapsedRealtime())
+        val effective = if (h2OffHere) current.copy(h2 = false) else current
+        if (ProxyCore.start(this, effective) != null) {
             ProxyWatch.setWanted(this, false) // starting again wouldn't help
             stopSelf()  // config error; it stays in ProxyCore.state for the UI
             return
@@ -188,7 +191,8 @@ class ProxyService : Service() {
         coreNetwork = network ?: connectivity.activeNetwork
         lostSinceStart = false
         ProxyCore.note(deviceSummary())
-        ProxyCore.note(settingsSummary(current))
+        ProxyCore.note(settingsSummary(effective))
+        if (h2OffHere) ProxyCore.note("H2 for media stays off on ${describeNetwork(startOn)} for now: it kept failing there")
         ProxyCore.note("Network: ${describeNetwork(coreNetwork)}")
         ProxyCore.note(networkDetails(coreNetwork))
         ProxyWatch.takeStopNote(this)?.let(ProxyCore::note)
@@ -198,6 +202,7 @@ class ProxyService : Service() {
         var checkCfNow = false
         val stalls = StallDetector()
         val cfFailures = CfFailureDetector()
+        val h2Trouble = H2TroubleDetector()
         while (true) {
             val status = ProxyCore.poll()
             if (!status.running) {
@@ -221,6 +226,7 @@ class ProxyService : Service() {
             }
             if (status.listening && watchStall(stalls, status)) return
             if (status.listening) watchCfFailures(cfFailures, status)
+            if (status.listening && effective.cfproxy && effective.h2 && watchH2(h2Trouble, status)) return
             if (status.active != shown?.active || status.listening != shown.listening) {
                 notify(buildNotification(status))
                 shown = status
@@ -320,6 +326,25 @@ class ProxyService : Service() {
                 "over ${label(settings.cfTransport)}; checking the CF connection again"
         )
         launchCheckCf(on, fresh = true)
+    }
+
+    /**
+     * When requests on the CF H2 media route keep failing ([H2TroubleDetector]),
+     * turns H2 off on this network for a while ([H2Off]) and restarts the core:
+     * media then goes over the CF WebSockets. Returns true when this session was replaced.
+     */
+    private fun watchH2(h2Trouble: H2TroubleDetector, status: ProxyStatus): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (!h2Trouble.update(status, now)) return false
+        if (cfCheckJob?.isActive == true) return false // its result may restart the core anyway
+        val on = network ?: connectivity.activeNetwork ?: return false
+        h2Off.add(on, now)
+        ProxyCore.note(
+            "CF H2 media requests keep failing (${h2Trouble.errors} in 5 minutes) on ${describeNetwork(on)}; " +
+                "turning H2 off there for 6 hours and restarting the proxy core"
+        )
+        restartSession()
+        return true
     }
 
     /**
@@ -533,6 +558,12 @@ class ProxyService : Service() {
          * kept for the app process, so a stop and start doesn't go through the stall again.
          */
         private val stalledWays = StalledWays()
+
+        /** Networks where H2 for media kept failing; kept for the app process like [stalledWays]. */
+        private val h2Off = H2Off()
+
+        /** H2 for media is off on [on] for now because it kept failing there (for the report). */
+        fun h2OffOn(on: Any?): Boolean = on != null && h2Off.on(on, SystemClock.elapsedRealtime())
 
         /** Starts the proxy, or restarts it with the saved settings when [restart] is true. */
         fun start(context: Context, restart: Boolean = false) {

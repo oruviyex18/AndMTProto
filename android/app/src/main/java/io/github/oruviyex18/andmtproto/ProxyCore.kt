@@ -58,6 +58,15 @@ data class ProxyStatus(
     val cfRecent: Map<String, Map<String, Int>> = emptyMap(),
     /** Why the user's own Workers all fail, if they do (a [CfFailureReason] key). */
     val workerTrouble: String? = null,
+    /**
+     * CF H2 media route since start: requests; the core's errors (failed setups,
+     * after which it uses the CF WebSocket, count too); requests that failed on
+     * open channels (media lost); connections retired early.
+     */
+    val h2Requests: Int = 0,
+    val h2Errors: Int = 0,
+    val h2Failed: Int = 0,
+    val h2Rotations: Int = 0,
 )
 
 /**
@@ -337,6 +346,10 @@ object ProxyCore {
             cfFailed = o.optInt("cf_failed"),
             cfRecent = parseCfRecent(o.optJSONObject("cf_recent")),
             workerTrouble = if (o.isNull("worker_trouble")) null else o.optString("worker_trouble"),
+            h2Requests = o.optInt("h2_requests"),
+            h2Errors = o.optInt("h2_errors"),
+            h2Failed = o.optInt("h2_failed"),
+            h2Rotations = o.optInt("h2_rotations"),
         ).also { _state.value = it }
     }
 }

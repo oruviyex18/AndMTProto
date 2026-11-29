@@ -55,6 +55,7 @@ internal fun settingsSummary(s: ProxySettings): String {
         "CF Worker ${count(s.cfWorkerEnabled, s.cfWorkerDomains)}, " +
         "Fake TLS ${if (s.fakeTlsDomain.isBlank()) "off" else "on"}, " +
         "DC routes ${s.dcIp.size}, pool ${s.poolSize}, buffer ${s.bufKb} KB" +
+        (if (s.h2) "" else ", no H2 for media") +
         (if (s.cfDoh) ", DNS over HTTPS" else "") + (if (s.cfIp.isNotBlank()) ", own Cloudflare IP" else "") +
         (if (s.forceTestDc) ", test DCs" else "") + (if (s.verbose) ", verbose" else "")
 }
@@ -158,6 +159,11 @@ internal fun Context.diagnosticReport(): String {
         appendLine(
             "CF proxy: ${status.cfOk} opened, ${status.cfFailed} failed; last 2 minutes ${status.cfRecent}; " +
                 "own Workers ${status.workerTrouble ?: "fine or not used"}"
+        )
+        appendLine(
+            "CF H2 media: ${status.h2Requests} requests, ${status.h2Failed} failed " +
+                "(core errors ${status.h2Errors}), ${status.h2Rotations} connections renewed early" +
+                (if (settings.h2 && ProxyService.h2OffOn(network)) "; off on this network for now (kept failing)" else "")
         )
         check?.let {
             appendLine(

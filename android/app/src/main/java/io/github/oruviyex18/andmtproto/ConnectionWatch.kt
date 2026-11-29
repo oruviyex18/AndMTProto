@@ -171,6 +171,65 @@ internal class CfFailureDetector(
 }
 
 /**
+ * Notices when the CF H2 media route keeps failing: at least [minErrors] requests
+ * on open channels failed within [windowMs] ([ProxyStatus.h2Failed]; an H2 setup
+ * that fails doesn't count, the core then uses the CF WebSocket by itself), at
+ * [minMoments] or more moments at least [momentGapMs] apart. One H2 connection
+ * that drops fails all its requests at once, which says nothing about the next
+ * connection, so a single burst isn't enough. Media then doesn't load while
+ * messages do, which [StallDetector] can't see. On a busy server
+ * (Flowseal/tg-ws-proxy#1700) media once got nothing for 9 hours over H2, while
+ * media over the CF WebSockets worked.
+ * Cloudflare's normal close after 10,000 requests no longer counts here: the
+ * adapter renews the connection before that (h2_rotate.py).
+ */
+internal class H2TroubleDetector(
+    private val windowMs: Long = 5 * 60_000L,
+    private val minErrors: Int = 10,
+    private val minMoments: Int = 3,
+    private val momentGapMs: Long = 30_000L,
+) {
+    private val samples = ArrayDeque<Pair<Long, Int>>() // (time, h2Failed)
+    private val moments = ArrayDeque<Long>() // when failures were seen, momentGapMs apart
+
+    /** Failed H2 requests in the window, from the last [update]. */
+    var errors = 0
+        private set
+
+    /** Feeds one status sample taken at [now] (ms); true while H2 keeps failing. */
+    fun update(status: ProxyStatus, now: Long): Boolean {
+        val previous = samples.lastOrNull()?.second
+        samples.addLast(now to status.h2Failed)
+        // Keep the newest sample that is at least the window old as the baseline.
+        while (samples.size > 1 && now - samples[1].first >= windowMs) samples.removeFirst()
+        errors = status.h2Failed - samples.first().second
+        if (previous != null && status.h2Failed > previous && (moments.isEmpty() || now - moments.last() >= momentGapMs)) {
+            moments.addLast(now)
+        }
+        while (moments.isNotEmpty() && now - moments.first() >= windowMs) moments.removeFirst()
+        return errors >= minErrors && moments.size >= minMoments
+    }
+}
+
+/**
+ * Networks where H2 for media is off for a while because it kept failing there
+ * ([H2TroubleDetector]): media goes over the CF WebSockets instead. One network at
+ * a time, for [keepMs]; also across the user's stops and starts, not across reboots.
+ */
+internal class H2Off(private val keepMs: Long = 6 * 60 * 60_000L) {
+    private var network: Any? = null
+    private var since = 0L
+
+    /** H2 is off on [on] at [now] (ms, elapsedRealtime). */
+    fun on(on: Any, now: Long): Boolean = on == network && now - since < keepMs
+
+    fun add(on: Any, now: Long) {
+        network = on
+        since = now
+    }
+}
+
+/**
  * "Wi-Fi", "mobile data (Beeline)", … for the log, from the network's transports.
  * Blocking differs by provider, so mobile data names its carrier; that needs no
  * permission. A Wi-Fi network's name would need the location permission, so it is left out.
