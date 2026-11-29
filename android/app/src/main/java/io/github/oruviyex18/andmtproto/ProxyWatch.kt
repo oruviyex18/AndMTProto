@@ -23,7 +23,8 @@ import androidx.core.content.edit
  * connection until the user notices. So AndMTProto remembers that the user wants
  * the proxy running ([setWanted]), finds out on the next start of the app why its
  * last process ended (Android 11+, [checkLastExit]), and starts the proxy again:
- * when the app is opened, and from a job every 15 minutes ([revive]). Where
+ * when the app is opened, right after an update ([UpdateReceiver]), and from a
+ * job every 15 minutes ([revive]). Where
  * Android doesn't let a background app start it, a notification offers to.
  */
 object ProxyWatch {

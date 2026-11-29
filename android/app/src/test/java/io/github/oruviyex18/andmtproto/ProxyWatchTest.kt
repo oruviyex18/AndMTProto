@@ -104,4 +104,30 @@ class ProxyWatchTest {
         assertFalse(update.clearWant)
         assertEquals(StopKind.UPDATE, update.stop?.kind)
     }
+
+    @Test
+    fun anUpdateWhileRunningKeepsTheWant() {
+        // UpdateReceiver relies on this. (After a force-stop, Android doesn't send a
+        // stopped app MY_PACKAGE_REPLACED at all; if it did, the force-stop would
+        // still be the newest exit and drop the want: see the test above.)
+        // Android 14+ may report the update as "package updated".
+        val updated = ProxyWatch.decideExit(
+            listOf(
+                ProxyWatch.Exit(6000, pkg, lowMemory, null),
+                ProxyWatch.Exit(8000, pkg, packageUpdated, null),
+            ),
+            pkg, 0, true,
+        )!!
+        assertFalse(updated.clearWant)
+        assertEquals(StopKind.UPDATE, updated.stop?.kind)
+    }
+
+    @Test
+    fun theUpdateReceiverAnswersOnlyItsOwnUpdate() {
+        assertTrue(UpdateReceiver.handles("android.intent.action.MY_PACKAGE_REPLACED"))
+        // PACKAGE_REPLACED is about any app; BOOT_COMPLETED is BootReceiver's.
+        assertFalse(UpdateReceiver.handles("android.intent.action.PACKAGE_REPLACED"))
+        assertFalse(UpdateReceiver.handles("android.intent.action.BOOT_COMPLETED"))
+        assertFalse(UpdateReceiver.handles(null))
+    }
 }

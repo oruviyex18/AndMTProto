@@ -83,6 +83,17 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- Starts the proxy again after an update if it was on (UpdateReceiver); only the
+             system sends MY_PACKAGE_REPLACED, and only to the updated app. -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Shares the full proxy log (a copy in cache/shared-logs) with other apps. -->
         <provider
             android:name="androidx.core.content.FileProvider"
