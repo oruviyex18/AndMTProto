@@ -56,6 +56,9 @@ class ProxyService : Service() {
     /** The next core start checks the TLS strategies afresh ([ProxyCore.forgetCfPick]). */
     private var freshPickNext = true
 
+    /** The watchdog restarted the core: once it listens, check again even on the same network. */
+    private var checkAfterRestart = false
+
     /** When CF connections failing started the last check ([watchCfFailures]; elapsedRealtime). */
     private var cfFailureCheckAt = NEVER
 
@@ -150,6 +153,7 @@ class ProxyService : Service() {
         startCheckedOn = null
         stallCheckedOn = null
         freshPickNext = true
+        checkAfterRestart = false
         cfFailureCheckAt = NEVER
         cfCheckJob?.cancel()
         // One session at a time: a restart replaces the running poll loop.
@@ -227,10 +231,12 @@ class ProxyService : Service() {
             }
             if (checkCfNow) {
                 checkCfNow = false
-                // Once per network, so a restart it causes doesn't check again.
+                // Once per network, so a restart it causes doesn't check again; and
+                // after each watchdog restart (see [watchStall]).
                 val on = network ?: connectivity.activeNetwork
-                if (on != null && on != startCheckedOn) {
+                if (on != null && (on != startCheckedOn || checkAfterRestart)) {
                     startCheckedOn = on
+                    checkAfterRestart = false
                     launchCheckCf(on, fresh = false)
                 }
             }
@@ -243,9 +249,9 @@ class ProxyService : Service() {
      * first lets "Choose automatically" check the CF connection again ([checkCf],
      * once per network: blocking can start mid-session). If that keeps the way in use
      * while Telegram's CF connections still get nothing, moves to the next way the check
-     * passes ([StalledWays]). Then restarts the core once (fresh pools, DNS and CF
-     * domain choice); if that doesn't help either, tells the UI. Returns true when this
-     * session was replaced.
+     * passes ([StalledWays]). Then restarts the core once per [AUTO_RESTART_COOLDOWN_MS]
+     * (fresh pools, DNS and CF domain choice, and a new CF check once it listens); if that
+     * doesn't help either, tells the UI. Returns true when this session was replaced.
      */
     private suspend fun watchStall(stalls: StallDetector, status: ProxyStatus): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -290,6 +296,18 @@ class ProxyService : Service() {
             ProxyCore.note(
                 "Nothing got through for a minute although Telegram keeps connecting; restarting the proxy core"
             )
+            // The network may have changed how it treats each way since the check that
+            // passed the way in use: on a Wi-Fi on 29 Nov 2026 a check during a stall passed
+            // the bypass at 14:29 and Telegram still got nothing; at 14:50 the core's own
+            // check found the bypass cut off after a few KB, but with one check per network
+            // nothing moved to no TLS, which had passed. So the new core's start checks all
+            // ways again, unless a check just did (the recheck above, moments ago).
+            val checkedLately = on != null && check != null && check.network == on && !check.failed &&
+                System.currentTimeMillis() - check.atMillis in 0 until RECHECK_AFTER_RESTART_MS
+            if (!checkedLately) {
+                freshPickNext = true
+                checkAfterRestart = true
+            }
             restartSession()
             return true
         }
@@ -521,6 +539,9 @@ class ProxyService : Service() {
         private const val NETWORK_BACK_SETTLE_MS = 3_000L
         private const val NETWORK_SWITCH_SETTLE_MS = 15_000L
         private const val AUTO_RESTART_COOLDOWN_MS = 10 * 60_000L
+
+        /** A watchdog restart checks the CF connection again unless a check finished this lately. */
+        private const val RECHECK_AFTER_RESTART_MS = 2 * 60_000L
         private const val CF_FAILURE_RECHECK_MS = 10 * 60_000L
         private const val POOL_PAUSE_DELAY_MS = 60_000L
         private const val NEVER = Long.MIN_VALUE / 2
