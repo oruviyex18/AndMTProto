@@ -50,6 +50,7 @@ from proxy.utils import DomainCensorFilter, get_link_host
 
 import cf_dns
 import cf_outcomes
+import h2_rotate
 import log_repeats
 import tls_bypass
 import ws_pool_control
@@ -59,6 +60,10 @@ cf_outcomes.install()
 
 # ws_pool.get() opens WebSockets on demand when the pool has none to give.
 ws_pool_control.install()
+
+# CF H2 media connections move on before Cloudflare's GOAWAY cuts their requests;
+# failed H2 media requests are counted.
+h2_rotate.install()
 
 log = logging.getLogger('tg-mtproto-proxy')
 
@@ -374,6 +379,8 @@ def _reset_stats(now: float) -> None:
     """Counters start from zero on every start, not once per app process."""
     stats.__init__()  # the core keeps references to this one object
     cf_outcomes.reset()
+    h2_rotate.rotations = 0
+    h2_rotate.failed_requests = 0
     with _samples_lock:
         _samples.clear()
         _samples.append((now, 0, 0))
@@ -667,6 +674,12 @@ def status() -> str:
         "bytes_down": stats.bytes_down,
         # CF proxy WebSockets that opened; cf_outcomes adds the ones that didn't.
         "cf_ok": stats.connections_cfproxy,
+        # The CF H2 media route: requests, the core's errors (failed setups too),
+        # failed requests on open channels, connections retired early.
+        "h2_requests": stats.h2_requests,
+        "h2_errors": stats.h2_errors,
+        "h2_failed": h2_rotate.failed_requests,
+        "h2_rotations": h2_rotate.rotations,
         **cf_outcomes.status_fields(),
     })
 

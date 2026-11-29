@@ -25,7 +25,8 @@ def dns(monkeypatch):
         answer = state["system"].get(host)
         if answer is None:
             raise socket.gaierror(socket.EAI_NONAME, "not found")
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in answer]
+        return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", (ip, port, 0, 0)) if ":" in ip
+                else (socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in answer]
 
     def fetch(url):
         server = url.split("/")[2]
@@ -220,3 +221,19 @@ def test_ports_by_number_or_service_name(dns):
         assert socket.getaddrinfo(CF, port)[0][4] == ("104.16.0.1", number)
     with pytest.raises(socket.gaierror):
         socket.getaddrinfo(CF, "no-such-service")
+
+
+def test_ipv4_comes_first_for_cloudflare_names(dns):
+    # Android's resolver lists IPv6 first; asyncio would stay on an IPv6 address
+    # whose TLS handshake hangs.
+    dns["system"][CF] = ["2606:4700::6810:101", "104.16.1.1", "2606:4700::6810:202", "104.16.2.2"]
+    assert _ips(socket.getaddrinfo(CF, 443)) == [
+        "104.16.1.1", "104.16.2.2", "2606:4700::6810:101", "2606:4700::6810:202"]
+    # Other hosts keep the system's order.
+    dns["system"]["telegram.org"] = ["2001:67c:4e8::1", "149.154.167.99"]
+    assert _ips(socket.getaddrinfo("telegram.org", 443)) == ["2001:67c:4e8::1", "149.154.167.99"]
+
+
+def test_ipv6_only_answers_still_work(dns):
+    dns["system"][CF] = ["2606:4700::6810:101"]
+    assert _ips(socket.getaddrinfo(CF, 443)) == ["2606:4700::6810:101"]

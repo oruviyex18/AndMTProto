@@ -12,7 +12,17 @@ answers with a private or unusable address. So for those hosts:
 - otherwise the system's DNS is asked first, and when it fails or gives only
   non-public addresses, DNS over HTTPS (Cloudflare's 1.1.1.1, then Google's
   8.8.8.8 and 1.0.0.1) answers instead; with always_doh, DNS over HTTPS is
-  asked first.
+  asked first;
+- IPv4 addresses come before IPv6 ones. asyncio tries the addresses in order and
+  only moves on when the TCP connect fails, and on some networks a TCP connect to
+  Cloudflare over IPv6 works while the TLS handshake then hangs, so Cloudflare
+  never answers although IPv4 works (Flowseal/tg-ws-proxy#1695, on Android,
+  where the system's DNS lists IPv6 first). An IPv4 connect that is refused
+  still falls through to IPv6, but one whose packets are dropped doesn't: the
+  core's connect timeout covers the whole attempt. So a network that drops IPv4
+  to Cloudflare while IPv6 works loses the CF route; no such network has been
+  seen, while IPv6 that hangs in the TLS handshake has (and in our tests on
+  three Russian networks, blocking treated IPv6 like IPv4).
 
 It replaces socket.getaddrinfo for the app's Python, which asyncio calls for
 each connection; every other host goes straight to the original.
@@ -226,6 +236,11 @@ def _query(name: str, key: Tuple[str, int], rtype: int, now: float) -> List[str]
     return []
 
 
+def ipv4_first(results: List[Any]) -> List[Any]:
+    """getaddrinfo results with the IPv4 ones first, otherwise in their order."""
+    return sorted(results, key=lambda r: r[0] != socket.AF_INET)
+
+
 def _getaddrinfo(host: Any, port: Any, family: int = 0, type: int = 0,
                  proto: int = 0, flags: int = 0) -> List[Any]:
     name = host.decode("ascii", "ignore") if isinstance(host, bytes) else host
@@ -240,7 +255,7 @@ def _getaddrinfo(host: Any, port: Any, family: int = 0, type: int = 0,
         system_first = not _always_doh and _system_bad.get(key, 0.0) <= time.monotonic()
     if system_first:
         try:
-            system_results = _original_getaddrinfo(host, port, family, type, proto, flags)
+            system_results = ipv4_first(_original_getaddrinfo(host, port, family, type, proto, flags))
             if _usable(system_results):
                 return system_results
             reason = "gave no public address"
@@ -259,4 +274,4 @@ def _getaddrinfo(host: Any, port: Any, family: int = 0, type: int = 0,
         return system_results
     if system_error is not None:
         raise system_error
-    return _original_getaddrinfo(host, port, family, type, proto, flags)
+    return ipv4_first(_original_getaddrinfo(host, port, family, type, proto, flags))
