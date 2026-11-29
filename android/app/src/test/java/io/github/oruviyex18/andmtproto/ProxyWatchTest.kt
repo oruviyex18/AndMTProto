@@ -106,13 +106,11 @@ class ProxyWatchTest {
     }
 
     @Test
-    fun anUpdateAfterAForceStopDoesNotStartTheProxy() {
-        // Force-stopped, then updated while the process was dead: the update kills
-        // nothing, so the newest exit is still the force-stop, and the want goes.
-        val d = ProxyWatch.decideExit(
-            listOf(ProxyWatch.Exit(6000, pkg, userRequested, "stop $pkg due to from process:10464")), pkg, 0, true)!!
-        assertTrue(d.clearWant)
-        // Updated while running (Android 14+ may say "package updated"): the want stays.
+    fun anUpdateWhileRunningKeepsTheWant() {
+        // UpdateReceiver relies on this. (After a force-stop, Android doesn't send a
+        // stopped app MY_PACKAGE_REPLACED at all; if it did, the force-stop would
+        // still be the newest exit and drop the want: see the test above.)
+        // Android 14+ may report the update as "package updated".
         val updated = ProxyWatch.decideExit(
             listOf(
                 ProxyWatch.Exit(6000, pkg, lowMemory, null),
