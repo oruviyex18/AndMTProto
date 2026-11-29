@@ -101,6 +101,13 @@ def test_a_request_that_never_ends_doesnt_keep_the_old_connection_open(transport
     assert old.closed
 
 
+def test_a_long_download_outlasts_the_core_s_own_wait():
+    # A download's request stays open while data comes, up to REQUEST_TIMEOUT
+    # between pieces; a 60 s drain cut such downloads on a phone (29 Nov 2026).
+    from proxy import cf_h2
+    assert h2_rotate.DRAIN_TIMEOUT_S >= 5 * cf_h2.REQUEST_TIMEOUT
+
+
 def test_closing_the_transport_closes_retired_connections(transport):
     old = FakeConnection(h2_rotate.ROTATE_AT_STREAM_ID, streams=[15001])
     transport.connection = old

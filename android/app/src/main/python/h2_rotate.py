@@ -12,8 +12,8 @@ so one phone reaches the limit too.
 install() wraps H2Transport.handle_async_request without editing the core: once a
 connection has used ROTATE_AT_STREAM_ID stream ids (well before Cloudflare's
 limit), new requests go to a fresh connection, and the old one closes when its
-requests have finished (at most DRAIN_TIMEOUT_S later). H2Transport.aclose also
-closes the retired connections.
+requests have finished (at most DRAIN_TIMEOUT_S, 10 minutes, later).
+H2Transport.aclose also closes the retired connections.
 
 It also counts failed media requests (failed_requests) for the app, which turns
 H2 off on a network where they pile up. The core's stats.h2_errors can't serve:
@@ -38,8 +38,11 @@ log = logging.getLogger('tg-mtproto-proxy')
 # comes after 10,000 (last_stream=19999).
 ROTATE_AT_STREAM_ID = 15001
 # A request on the old connection that hasn't finished by then fails as it would
-# have at Cloudflare's GOAWAY.
-DRAIN_TIMEOUT_S = 60.0
+# have at Cloudflare's GOAWAY. A media download keeps its request open for as long
+# as data comes (the core waits up to cf_h2.REQUEST_TIMEOUT, 65 s, between pieces),
+# and on 29 Nov 2026 a 60 s limit cut such downloads, so this is a backstop only:
+# a stalled request ends at the core's timeout, and the connection closes then.
+DRAIN_TIMEOUT_S = 600.0
 _DRAIN_POLL_S = 1.0
 
 rotations = 0  # connections retired so far, for the status
