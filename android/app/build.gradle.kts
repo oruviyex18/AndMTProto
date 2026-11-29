@@ -60,7 +60,7 @@ android {
     defaultConfig {
         applicationId = "io.github.oruviyex18.andmtproto"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 29
         versionName = "$upstreamVersion-android.$androidRevision"
 
