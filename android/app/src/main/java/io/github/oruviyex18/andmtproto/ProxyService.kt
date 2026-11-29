@@ -301,7 +301,8 @@ class ProxyService : Service() {
             // the bypass at 14:29 and Telegram still got nothing; at 14:50 the core's own
             // check found the bypass cut off after a few KB, but with one check per network
             // nothing moved to no TLS, which had passed. So the new core's start checks all
-            // ways again, unless a check just did (the recheck above, moments ago).
+            // ways again, unless a check finished on this network in the last 2 minutes
+            // (e.g. the recheck above, moments ago).
             val checkedLately = on != null && check != null && check.network == on && !check.failed &&
                 System.currentTimeMillis() - check.atMillis in 0 until RECHECK_AFTER_RESTART_MS
             if (!checkedLately) {
