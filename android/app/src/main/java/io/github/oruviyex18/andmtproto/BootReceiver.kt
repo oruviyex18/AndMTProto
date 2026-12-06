@@ -6,12 +6,25 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.util.Log
+import androidx.core.content.edit
 
-/** Starts the proxy after boot when "Start on boot" is enabled. */
+/**
+ * Starts the proxy after boot when "Start on boot" is enabled, once per boot.
+ * HyperOS delivers BOOT_COMPLETED again when a force-stopped app is next opened
+ * (seen on the Android 16 phone on 6 Dec 2026, with Autostart allowed), which
+ * started the proxy the user had just stopped; a boot already handled is skipped.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         if (!SettingsStore(context).load().startOnBoot) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val boot = ProxyWatch.bootCount(context)
+        if (!firstForBoot(prefs.getInt(KEY_HANDLED_BOOT, NO_BOOT), boot)) {
+            Log.i("BootReceiver", "BOOT_COMPLETED again in boot $boot; not starting the proxy")
+            return
+        }
+        prefs.edit { putInt(KEY_HANDLED_BOOT, boot) }
         try {
             // specialUse foreground services may be started from BOOT_COMPLETED.
             ProxyService.start(context)
@@ -21,6 +34,17 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val PREFS = "boot_receiver"
+        private const val KEY_HANDLED_BOOT = "handled_boot"
+        private const val NO_BOOT = Int.MIN_VALUE
+
+        /**
+         * True for the first BOOT_COMPLETED of [boot] (Settings.Global.BOOT_COUNT);
+         * [handledBoot] is the boot last handled. Where the count is unknown (-1) every
+         * delivery counts, as before.
+         */
+        internal fun firstForBoot(handledBoot: Int, boot: Int): Boolean = boot < 0 || boot != handledBoot
+
         /**
          * The receiver is disabled in the manifest, so the app doesn't wake up at boot
          * unless the user asked for it; [SettingsStore.save] keeps it in step.
