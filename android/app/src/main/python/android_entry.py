@@ -53,6 +53,7 @@ import cf_outcomes
 import h2_rotate
 import log_repeats
 import tls_bypass
+import ws_liveness
 import ws_pool_control
 
 # Counts the core's CF attempts for the CF recheck and the app's reasons line.
@@ -64,6 +65,9 @@ ws_pool_control.install()
 # CF H2 media connections move on before Cloudflare's GOAWAY cuts their requests;
 # failed H2 media requests are counted.
 h2_rotate.install()
+
+# Notes when each WebSocket a connection reads from last got bytes, for check_sessions().
+ws_liveness.install()
 
 log = logging.getLogger('tg-mtproto-proxy')
 
@@ -428,6 +432,22 @@ def set_pool_paused(paused: bool) -> None:
             return
         core = _async_stop
     ws_pool_control.apply_to_core(core, paused)
+
+
+def check_sessions() -> None:
+    """ProxyService calls this when the screen comes on after a while off: the
+    core's WebSocket sessions that died meanwhile are closed, so Telegram
+    reconnects at once (ws_liveness.probe). Returns at once; the probe runs on
+    the core's loop and logs what it found."""
+    with _lock:
+        core = _async_stop
+    if core is None:
+        return
+    loop = core[0]
+    try:
+        asyncio.run_coroutine_threadsafe(ws_liveness.probe(), loop)
+    except RuntimeError:
+        pass  # the loop is closing
 
 
 async def _run_until_stopped(stop_ev: asyncio.Event) -> None:

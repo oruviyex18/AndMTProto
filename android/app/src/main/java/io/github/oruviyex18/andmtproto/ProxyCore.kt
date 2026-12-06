@@ -149,6 +149,17 @@ object ProxyCore {
         }
     }
 
+    /** Closes the core's WebSocket sessions that died while the phone was idle (ws_liveness.py). */
+    fun checkSessions() {
+        scope.launch {
+            try {
+                module.callAttr("check_sessions")
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot check the WebSocket sessions", e)
+            }
+        }
+    }
+
     /** Starts the proxy thread; returns the config error, or null once it is starting. */
     suspend fun start(context: Context, settings: ProxySettings): ProxyError? = withContext(dispatcher) {
         val logDir = logDir(context).absolutePath
