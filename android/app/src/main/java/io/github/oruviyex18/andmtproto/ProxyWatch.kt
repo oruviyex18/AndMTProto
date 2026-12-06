@@ -117,7 +117,7 @@ object ProxyWatch {
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** This boot's number; a want from an earlier boot is "Start on boot"'s business. */
-    private fun bootCount(context: Context): Int =
+    fun bootCount(context: Context): Int =
         Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
 
     /**
