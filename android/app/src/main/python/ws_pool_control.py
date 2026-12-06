@@ -13,9 +13,13 @@ screen off (set_paused): nothing is opened ahead of time, and a new connection
 opens its WebSocket itself (_ws_on_demand, through the get() that install()
 puts on ws_pool).
 
+A connection with a fallback waits for its on-demand WebSocket only
+HEAD_START_S, and the pools drop their idle connections at a core stop
+(_install_abort_on_reset).
+
 This module reaches into pool.py's internals (_refilling, _idle,
-_refill_after, try_fronting_first, _quiet_close): review _pause_pool,
-_ws_on_demand and install() whenever upstream changes pool.py. Upstream code
+_refill_after, try_fronting_first, _quiet_close, reset): review _pause_pool,
+_ws_on_demand, _keep_late_ws and install() whenever upstream changes pool.py. Upstream code
 is untouched.
 """
 from __future__ import annotations
@@ -50,6 +54,12 @@ _pool_paused = False
 _ON_DEMAND_FIRST_TRY_S = 6.0
 _ON_DEMAND_TRY_S = 4.0
 _ON_DEMAND_BUDGET_S = 10.0
+# How long a connection waits for its on-demand WebSocket before it goes to the
+# CF Worker or CF proxy fallback, when there is one (_on_demand_head_start). On
+# mobile data a blocked direct route made Telegram wait the whole budget first.
+# The try goes on in the background: a WebSocket that opens later joins the
+# pool for the next connection, and one that fails still counts for the back-off.
+HEAD_START_S = 1.5
 # The SNI upstream's pool fronts with (pool._connect_one).
 _FRONTING_SNI = "sprinthost.ru"
 # Per route (dc, is_media, is_test_dc), reset at each core start: when a direct
@@ -81,6 +91,8 @@ _pool_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]
     weakref.WeakKeyDictionary())
 # Pause and resume tasks: the loop keeps only weak references to tasks.
 _pool_tasks: Set["asyncio.Task[None]"] = set()
+# On-demand tries that went on after their connection went to the fallback.
+_late_tries: Set["asyncio.Task[Optional[RawWebSocket]]"] = set()
 
 
 def reset_routes() -> None:
@@ -255,6 +267,71 @@ async def _ws_on_demand(pool: Any, dc: int, is_media: bool,
     return None
 
 
+def _has_fallback(is_test_dc: bool) -> bool:
+    """The core's fallback has a CF Worker or the CF proxy to go to (bridge.do_fallback)."""
+    return not is_test_dc and bool(proxy_config.fallback_cfproxy
+                                   or proxy_config.cfproxy_worker_domains)
+
+
+async def _on_demand_head_start(dc: int, is_media: bool,
+                                is_test_dc: bool) -> Optional[RawWebSocket]:
+    """_ws_on_demand, but a connection with a fallback waits for it only
+    HEAD_START_S; the try then goes on without it (_keep_late_ws)."""
+    attempt = asyncio.ensure_future(_ws_on_demand(ws_pool, dc, is_media, is_test_dc))
+    if not _has_fallback(is_test_dc):
+        return await attempt
+    try:
+        done, _ = await asyncio.wait({attempt}, timeout=HEAD_START_S)
+    except asyncio.CancelledError:  # the client went away
+        _keep_late(attempt, (dc, is_media, is_test_dc))
+        raise
+    if done:
+        return attempt.result()
+    _keep_late(attempt, (dc, is_media, is_test_dc))
+    log.info("AndMTProto: DC%d%s direct WebSocket not open after %.1f s; using the "
+             "fallback", dc, " media" if is_media else "", HEAD_START_S)
+    return None
+
+
+def _keep_late(attempt: "asyncio.Task[Optional[RawWebSocket]]",
+               key: Tuple[int, bool, bool]) -> None:
+    _late_tries.add(attempt)
+    attempt.add_done_callback(lambda task: _keep_late_ws(task, key))
+
+
+def _keep_late_ws(task: "asyncio.Task[Optional[RawWebSocket]]",
+                  key: Tuple[int, bool, bool]) -> None:
+    """A WebSocket that opened after its connection moved on joins the idle pool
+    (the core's rotation closes it after its usual 2 minutes), or closes while
+    the pool is paused or full."""
+    _late_tries.discard(task)
+    if task.cancelled() or task.exception() is not None:
+        return
+    ws = task.result()
+    if ws is None:
+        return
+    bucket = ws_pool._idle.get(key)
+    if _pool_paused or not _pool_size or bucket is None or len(bucket) >= _pool_size:
+        task_close = asyncio.ensure_future(ws_pool._quiet_close(ws))
+        _pool_tasks.add(task_close)
+        task_close.add_done_callback(_pool_tasks.discard)
+        return
+    bucket.append((ws, time.monotonic()))
+
+
+def _abort_idle(pool: Any) -> None:
+    """Drops the idle pooled connections at once. The core's reset() closes them
+    with a TLS goodbye that needs the network, so at a core stop the event loop
+    ended first and Python warned about every one ("unclosed socket" at
+    raw_websocket.py:127)."""
+    for bucket in pool._idle.values():
+        for item in bucket:
+            try:
+                item[0].writer.transport.abort()
+            except Exception:
+                pass
+
+
 def _route_worked(key: Tuple[int, bool, bool]) -> None:
     """A direct WebSocket just opened on this route (a pool hit or on demand):
     whatever failed before, the next on-demand try needn't wait."""
@@ -282,7 +359,7 @@ def install() -> None:
         if not _pool_size:
             return await upstream_get(dc, is_media, is_test_dc=is_test_dc)
         if _pool_paused:
-            return await _ws_on_demand(ws_pool, dc, is_media, is_test_dc)
+            return await _on_demand_head_start(dc, is_media, is_test_dc)
         ws = await upstream_get(dc, is_media, is_test_dc=is_test_dc)
         key = (dc, is_media, is_test_dc)
         if ws is not None:
@@ -293,8 +370,26 @@ def install() -> None:
             _route_worked(key)
             return ws
         if key in _route_ok_at:
-            return await _ws_on_demand(ws_pool, dc, is_media, is_test_dc)
+            return await _on_demand_head_start(dc, is_media, is_test_dc)
         return None
 
     ws_pool.get = get
     ws_pool._andmtproto_on_demand = True
+    _install_abort_on_reset()
+
+
+def _install_abort_on_reset() -> None:
+    """The pools' reset() (at every core stop, through close()) first drops
+    their idle connections (_abort_idle) and the on-demand tries still going."""
+    from proxy.pool import cf_worker_pool
+    for pool in (ws_pool, cf_worker_pool):
+        upstream_reset = pool.reset
+
+        def reset(pool: Any = pool, upstream_reset: Any = upstream_reset) -> None:
+            if pool is ws_pool:
+                for task in list(_late_tries):
+                    task.cancel()
+            _abort_idle(pool)
+            upstream_reset()
+
+        pool.reset = reset

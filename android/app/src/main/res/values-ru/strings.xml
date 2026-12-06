@@ -224,4 +224,14 @@
     <string name="route_check_note">Каждый маршрут проверяется один раз через DC 2, поэтому результат может меняться от раза к разу. Прокси сначала использует прямой маршрут, а CF — когда он не работает.</string>
     <string name="route_again">Проверить ещё раз</string>
     <string name="route_close">Закрыть</string>
+    <string name="section_transfer">Перенос настроек</string>
+    <string name="settings_transfer_hint">Сохраните настройки в файл, чтобы загрузить их на другом телефоне. Загруженные настройки появятся на этом экране и сохранятся, когда вы выйдете из него.</string>
+    <string name="settings_export">Сохранить в файл</string>
+    <string name="settings_import">Загрузить из файла</string>
+    <string name="settings_export_warning">В файле есть ключ прокси и адреса ваших Worker и доменов. Храните его у себя: не отправляйте в чаты и не выкладывайте в открытый доступ.</string>
+    <string name="settings_export_confirm">Выбрать, куда сохранить</string>
+    <string name="settings_file_saved">Настройки сохранены в файл</string>
+    <string name="settings_file_write_failed">Не удалось сохранить файл</string>
+    <string name="settings_file_loaded">Настройки загружены. Проверьте их и выйдите из настроек, чтобы сохранить.</string>
+    <string name="settings_file_not_ours">Это не файл настроек AndMTProto</string>
 </resources>

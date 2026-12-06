@@ -1,6 +1,7 @@
 """Tests for the screen-off WebSocket pool and on-demand WebSockets
 (android/app/src/main/python/ws_pool_control.py)."""
 import asyncio
+import contextvars
 import json
 import os
 import sys
@@ -268,16 +269,17 @@ def test_late_failure_doesnt_back_off_a_route_that_worked_meanwhile(monkeypatch)
     ws_pool = _fresh_routes(monkeypatch)
     monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_TRY_S", 0.05)
     opened = _PooledWs()
-    slow_task = []
+    is_slow = contextvars.ContextVar("is_slow", default=False)
 
     async def open_ws(target_ip, domain, path, fronted):
-        if asyncio.current_task() in slow_task:  # every try of the slow connection hangs
+        if is_slow.get():  # every try of the slow connection hangs
             await asyncio.sleep(3600)
         return opened
 
     async def scenario():
-        slow = asyncio.ensure_future(ws_pool.get(2, False))
-        slow_task.append(slow)
+        slow_context = contextvars.copy_context()
+        slow_context.run(is_slow.set, True)  # its tries run in tasks that copy it
+        slow = asyncio.get_running_loop().create_task(ws_pool.get(2, False), context=slow_context)
         await asyncio.sleep(0.01)
         fast = await ws_pool.get(2, False)
         return fast, await slow
@@ -563,3 +565,103 @@ def test_pool_change_tasks_are_kept_until_done(monkeypatch):
     finally:
         monkeypatch.setattr(android_entry, "_async_stop", None)
         _unpause_pool_after_test()
+
+
+def test_a_slow_direct_websocket_gives_way_to_the_fallback(monkeypatch):
+    """With a fallback to go to, a connection waits HEAD_START_S for its on-demand
+    WebSocket; the try goes on, and what opens later joins the pool."""
+    from collections import deque
+    ws_pool = _fresh_routes(monkeypatch, paused=False, pool_size=2)
+    monkeypatch.setattr(ws_pool_control, "HEAD_START_S", 0.05)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_FIRST_TRY_S", 1.0)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_TRY_S", 1.0)
+    monkeypatch.setattr(android_entry.proxy_config, "fallback_cfproxy", True)
+    monkeypatch.setattr(ws_pool, "_idle", {(2, False, False): deque()})
+    ws_pool_control._route_ok_at[(2, False, False)] = time.monotonic()
+    opened = _PooledWs()
+
+    async def open_ws(target_ip, domain, path, fronted):
+        await asyncio.sleep(0.2)
+        return opened
+
+    async def scenario():
+        started = time.monotonic()
+        ws = await ws_pool_control._on_demand_head_start(2, False, False)
+        waited = time.monotonic() - started
+        await asyncio.sleep(0.4)
+        return ws, waited
+    monkeypatch.setattr(ws_pool_control, "_open_ws", open_ws)
+    ws, waited = asyncio.run(scenario())
+    assert ws is None and waited < 0.15
+    assert [item[0] for item in ws_pool._idle[(2, False, False)]] == [opened]
+    assert not opened.closed
+
+
+def test_a_late_websocket_closes_while_the_pool_is_paused(monkeypatch):
+    ws_pool = _fresh_routes(monkeypatch, paused=True)
+    monkeypatch.setattr(ws_pool_control, "HEAD_START_S", 0.05)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_FIRST_TRY_S", 1.0)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_TRY_S", 1.0)
+    monkeypatch.setattr(android_entry.proxy_config, "fallback_cfproxy", True)
+    opened = _PooledWs()
+
+    async def open_ws(target_ip, domain, path, fronted):
+        await asyncio.sleep(0.2)
+        return opened
+
+    async def scenario():
+        ws = await ws_pool.get(2, False)
+        await asyncio.sleep(0.4)
+        return ws
+    monkeypatch.setattr(ws_pool_control, "_open_ws", open_ws)
+    assert asyncio.run(scenario()) is None
+    assert opened.closed
+
+
+def test_without_a_fallback_the_direct_websocket_gets_its_whole_time(monkeypatch):
+    ws_pool = _fresh_routes(monkeypatch, paused=True)
+    monkeypatch.setattr(ws_pool_control, "HEAD_START_S", 0.05)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_FIRST_TRY_S", 1.0)
+    monkeypatch.setattr(android_entry.proxy_config, "fallback_cfproxy", False)
+    monkeypatch.setattr(android_entry.proxy_config, "cfproxy_worker_domains", [])
+    opened = _PooledWs()
+
+    async def open_ws(target_ip, domain, path, fronted):
+        await asyncio.sleep(0.2)
+        return opened
+    monkeypatch.setattr(ws_pool_control, "_open_ws", open_ws)
+    assert asyncio.run(ws_pool.get(2, False)) is opened
+
+
+def test_reset_drops_idle_connections_at_once():
+    """At a core stop the pools' idle TLS connections are aborted, not closed
+    with a goodbye the stopping event loop never finishes ("unclosed socket")."""
+    from collections import deque
+    from proxy.pool import cf_worker_pool, ws_pool
+
+    class _Transport:
+        aborted = False
+
+        def abort(self):
+            self.aborted = True
+
+    class _Writer:
+        def __init__(self):
+            self.transport = _Transport()
+
+        def close(self):
+            pass
+
+    class _Ws:
+        def __init__(self):
+            self.writer = _Writer()
+
+    direct, worker = _Ws(), _Ws()
+
+    async def scenario():
+        ws_pool._idle[(2, False, False)] = deque([(direct, time.monotonic())])
+        cf_worker_pool._idle[2] = deque([(worker, time.monotonic(), "w.example")])
+        ws_pool.reset()
+        cf_worker_pool.reset()
+    asyncio.run(scenario())
+    assert direct.writer.transport.aborted and worker.writer.transport.aborted

@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -125,9 +126,12 @@ fun LogSheet(onDismiss: () -> Unit) {
     // below): the rest of the sheet takes about 400 dp. Where even that doesn't fit
     // (landscape), the whole sheet scrolls. Before the window is measured its size
     // is 0: the usual height then, so the sheet doesn't grow while it opens.
+    // The window size is 0 until the first layout; the display height stands in until
+    // then, so the panel doesn't open at one height and jump to another in landscape.
     val windowPx = LocalWindowInfo.current.containerSize.height
+        .takeIf { it > 0 } ?: LocalResources.current.displayMetrics.heightPixels
     val windowHeight = with(LocalDensity.current) { windowPx.toDp() }
-    val logHeight = if (windowPx == 0) 420.dp else (windowHeight - 400.dp).coerceIn(160.dp, 420.dp)
+    val logHeight = (windowHeight - 400.dp).coerceIn(160.dp, 420.dp)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

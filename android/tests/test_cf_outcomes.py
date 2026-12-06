@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, 'android', 'app', 'src', 'main', 'python')
 
 import android_entry  # noqa: E402  (installs cf_outcomes' hooks)
 import cf_outcomes  # noqa: E402
+import cf_race  # noqa: E402
 from core_helpers import _cfg, _wait  # noqa: E402
 
 
@@ -40,6 +41,7 @@ def _fake_cf_connect(monkeypatch, opens=(), times_out=()):
     # The base class: the core's CF code reaches it through the adapter's counting subclass.
     monkeypatch.setattr(raw_websocket.RawWebSocket, "connect", staticmethod(connect))
     cf_websocket.reset_cf_timeouts()
+    cf_race.reset()
     return tried
 
 
@@ -49,9 +51,10 @@ def _connect_cf(hosts):
 
 
 def test_cf_failures_count_the_hosts_the_core_tried(monkeypatch):
-    """Through the core's own connect code: each host it tried that failed or
-    timed out counts once; a host it skips because it timed out moments ago
-    doesn't, and neither does the host that opened."""
+    """Through the CF connect code (cf_race's, with the core's timeouts and
+    pauses): each host tried that failed or timed out counts once; a host
+    skipped because it timed out moments ago doesn't, and neither does the host
+    that opened. A host that just failed is tried last (cf_race ranks it down)."""
     from proxy import cf_websocket
     tried = _fake_cf_connect(monkeypatch, opens={"c.example"}, times_out={"slow.example"})
     try:
@@ -65,8 +68,8 @@ def test_cf_failures_count_the_hosts_the_core_tried(monkeypatch):
         before, tried[:] = cf_outcomes._cf_failures.count, []
         result = _connect_cf(_cf_hosts("bad.example", "slow.example", "c.example", "d.example"))
         assert result is not None and result[1] == "c.example"
-        assert tried == ["kws2.bad.example", "kws2.c.example"]
-        assert cf_outcomes._cf_failures.count - before == 1
+        assert tried == ["kws2.c.example"]
+        assert cf_outcomes._cf_failures.count == before
     finally:
         cf_websocket.reset_cf_timeouts()
 

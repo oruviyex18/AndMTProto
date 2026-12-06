@@ -30,7 +30,8 @@ data class ProxySettings(
     val dcIp: List<String> = listOf("2:149.154.167.220", "4:149.154.167.220"),
     /** WebSockets per DC opened ahead of time, while the screen is on (see ws_pool_control.py). */
     val poolSize: Int = 4,
-    val bufKb: Int = 256,
+    /** Socket buffers in KB; upstream's default is 256 (see DEFAULT_CONFIG in android_entry.py). */
+    val bufKb: Int = 512,
     val cfproxy: Boolean = true,
     val h2: Boolean = true,
     val cfUserDomainEnabled: Boolean = false,
@@ -203,13 +204,25 @@ class SettingsStore(context: Context) {
     fun load(): ProxySettings {
         val json = prefs.getString(KEY, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         val stored = json?.let { runCatching { ProxySettings.fromJson(it) }.getOrNull() }
-        if (stored == null) autoPort = true // fresh install: the default port may be taken
+        if (stored == null) {
+            autoPort = true // fresh install: the default port may be taken
+            prefs.edit { putBoolean(KEY_BUF_512, true) } // already the new default
+        }
         var settings = stored ?: ProxySettings()
         if (json != null && !json.has("cf_auto") && prefs.getBoolean(KEY_NO_SECURE_AUTO, false)) {
             // Up to 1.11.4-android.10, "no TLS" that ProxyService set by itself; now "automatic".
             settings = settings.copy(cfAuto = true)
             prefs.edit { remove(KEY_NO_SECURE_AUTO) }
             save(settings)
+        }
+        if (json != null && !prefs.getBoolean(KEY_BUF_512, false)) {
+            // Up to 1.12.0-android.7 the default was 256 KB; a setting left at it moves
+            // to the new default once.
+            if (settings.bufKb == OLD_DEFAULT_BUF_KB) {
+                settings = settings.copy(bufKb = ProxySettings().bufKb)
+                save(settings)
+            }
+            prefs.edit { putBoolean(KEY_BUF_512, true) }
         }
         if (settings.secret.isNotBlank()) return settings
         return settings.copy(secret = ProxySettings.newSecret()).also(::save)
@@ -241,5 +254,8 @@ class SettingsStore(context: Context) {
         const val KEY_AUTO_PORT = "auto_port"
         /** Up to 1.11.4-android.10: ProxyService had turned "no TLS" on by itself. Read once in [load]. */
         const val KEY_NO_SECURE_AUTO = "no_secure_auto"
+        /** The buffer setting was moved off the old default (or didn't need to be). */
+        const val KEY_BUF_512 = "buf_512"
+        const val OLD_DEFAULT_BUF_KB = 256
     }
 }

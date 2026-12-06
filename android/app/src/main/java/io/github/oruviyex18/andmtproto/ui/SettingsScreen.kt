@@ -100,6 +100,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SettingsForm(draft, onChange = vm::edit, onShowLink = { linkShown = true })
+            SettingsTransfer(draft, onLoaded = { vm.edit(SettingsDraft(it)) })
         }
     }
     if (linkShown) LinkSheet(vm, onDismiss = { linkShown = false })

@@ -1,0 +1,207 @@
+"""
+Opens a CF proxy WebSocket by trying several domains with staggered starts,
+the ones that worked best first (AndMTProto only).
+
+The core's connect_cf_domains (cf_websocket.py) tries one domain at a time and
+waits up to 3 s for each (then 3, 5, 5 and 10 s): when the domain it starts
+with is overloaded or blocked, Telegram waits for every timeout in turn. Here
+the next domain starts after STAGGER_S if the first hasn't opened, or at once
+when it fails, with up to MAX_PARALLEL tries running; the first WebSocket that
+opens wins and the other tries are cancelled. Domains are ordered by how they
+did since the core started (_ranked): the domain the core used last for this
+DC first while it works, then those that opened, fastest first, then untried
+ones in the core's random order, then failing ones, the longest ago first.
+
+With TLS on, tries alternate between TLS and port 80 (CF_CONNECT_TIMEOUTS'
+order of timeouts, the 30-second pause of a domain and mode that timed out,
+and the TLS/port 80 counts cf_prefers_tls() reads all stay the core's own).
+
+install() puts connect() in place of bridge.connect_cf_domains; it must run
+before cf_outcomes.install(), which wraps whatever is there. Each try goes
+through cf_websocket.RawWebSocket, which cf_outcomes replaces with its counting
+subclass. Review this whenever upstream changes cf_websocket.py or
+_cfproxy_fallback in bridge.py.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import time
+from dataclasses import dataclass
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from proxy import cf_websocket
+
+log = logging.getLogger('tg-mtproto-proxy')
+
+# The next try starts when the last one hasn't opened by then: a CF WebSocket
+# usually opens in 0.3-1 s, so a working domain rarely gets a second try beside it.
+STAGGER_S = 1.0
+MAX_PARALLEL = 3
+# Tries per connection, and how long new ones may start (each try still gets its
+# own timeout). The core's worst case was five timeouts: 3+3+5+5+10 = 26 s.
+MAX_TRIES = 8
+BUDGET_S = 20.0
+# A failure this old no longer ranks a domain down.
+FAILURE_MEMORY_S = 600.0
+# Weight of the newest time in a domain's average time to open.
+_EWMA = 0.3
+
+
+@dataclass
+class _Record:
+    ok_ms: Optional[float] = None    # average time to open, while it works
+    failures: int = 0                # in a row
+    failed_at: float = -math.inf
+
+
+_records: Dict[str, _Record] = {}
+
+
+def reset() -> None:
+    """From nothing at each core start (a new network ranks differently)."""
+    _records.clear()
+
+
+def record_ok(name: str, ms: float) -> None:
+    rec = _records.setdefault(name, _Record())
+    rec.ok_ms = ms if rec.ok_ms is None or rec.failures else rec.ok_ms + _EWMA * (ms - rec.ok_ms)
+    rec.failures = 0
+
+
+def record_failure(name: str, now: float) -> None:
+    rec = _records.setdefault(name, _Record())
+    rec.failures += 1
+    rec.failed_at = now
+
+
+def _ranked(domains: List[Tuple[str, str]], now: float) -> List[Tuple[str, str]]:
+    """The core's order (its current domain for the DC first, the rest shuffled),
+    reordered: the current one while it isn't failing, then domains that opened
+    (fastest first), untried ones, and failing ones (the oldest failure first)."""
+    def failing(name: str) -> bool:
+        rec = _records.get(name)
+        return rec is not None and rec.failures > 0 and now - rec.failed_at < FAILURE_MEMORY_S
+
+    def key(item: Tuple[int, Tuple[str, str]]) -> Tuple[int, float, int]:
+        index, (name, _) = item
+        rec = _records.get(name)
+        if failing(name):
+            return 3, rec.failed_at, index
+        if index == 0:
+            return 0, 0.0, index
+        if rec is not None and rec.ok_ms is not None and not rec.failures:
+            return 1, rec.ok_ms, index
+        return 2, 0.0, index
+
+    return [item for _, item in sorted(enumerate(domains), key=key)]
+
+
+def _tries(domains: List[Tuple[str, str]], secure: bool,
+           tls_first: bool) -> List[Tuple[str, str, bool]]:
+    """(name, host, TLS) in order: each domain once, with TLS and port 80 taking
+    turns from the preferred one, then each again with the other mode."""
+    if not secure:
+        return [(name, host, False) for name, host in domains]
+    first = [(name, host, tls_first != bool(i % 2)) for i, (name, host) in enumerate(domains)]
+    return first + [(name, host, not tls) for name, host, tls in first]
+
+
+def _cooling(name: str, tls: bool, now: float) -> bool:
+    retry_at = cf_websocket._cf_timeout_until.get((name, tls))
+    return retry_at is not None and now < retry_at
+
+
+def _timed_out(name: str, tls: bool, now: float) -> None:
+    """The core's 30-second pause of a domain and mode that timed out."""
+    until = cf_websocket._cf_timeout_until
+    for old_key, at in list(until.items()):
+        if at + cf_websocket.CF_TIMEOUT_COOLDOWN <= now:
+            del until[old_key]
+    until[(name, tls)] = now + cf_websocket.CF_TIMEOUT_COOLDOWN
+
+
+async def connect(candidates: Iterable[Tuple[str, str]], *, label: str,
+                  secure: bool, path: str = '/apiws', timeout: float = 10.0
+                  ) -> Optional[Tuple[object, str]]:
+    """bridge.connect_cf_domains: (WebSocket, domain name), or None."""
+    loop = asyncio.get_running_loop()
+    started_at = loop.time()
+    plan = _tries(_ranked(list(candidates), time.monotonic()), secure,
+                  cf_websocket.cf_prefers_tls())
+    timeouts = cf_websocket.CF_CONNECT_TIMEOUTS
+    running: Dict[asyncio.Task, Tuple[str, str, bool, float]] = {}
+    next_try = started = 0
+    winner: Optional[Tuple[object, str]] = None
+    try:
+        while winner is None:
+            more = (next_try < len(plan) and started < MAX_TRIES
+                    and loop.time() - started_at < BUDGET_S)
+            if more and len(running) < MAX_PARALLEL:
+                name, host, tls = plan[next_try]
+                next_try += 1
+                if _cooling(name, tls, time.monotonic()):
+                    continue
+                try_s = min(timeout, timeouts[min(started, len(timeouts) - 1)])
+                task = asyncio.ensure_future(cf_websocket.RawWebSocket.connect(
+                    host, host, path=path, secure=tls, timeout=try_s))
+                running[task] = (name, host, tls, loop.time())
+                started += 1
+                more = next_try < len(plan) and started < MAX_TRIES
+            if not running:
+                break
+            wait_s = STAGGER_S if more and len(running) < MAX_PARALLEL else None
+            done, _ = await asyncio.wait(running, timeout=wait_s,
+                                         return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                name, host, tls, at = running.pop(task)
+                if task.cancelled():
+                    continue
+                exc = task.exception()
+                now = time.monotonic()
+                if exc is None:
+                    if winner is None:
+                        winner = (task.result(), name)
+                        record_ok(name, (loop.time() - at) * 1000)
+                        cf_websocket._cf_timeout_until.pop((name, tls), None)
+                        stats = cf_websocket._cf_connection_stats
+                        if tls:
+                            stats.tls += 1
+                        else:
+                            stats.no_tls += 1
+                    else:
+                        await _quiet_close(task.result())
+                    continue
+                record_failure(name, now)
+                if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+                    _timed_out(name, tls, now)
+                    log.warning('[%s] CF WebSocket timed out (host=%s tls=%s); retry in %.0fs',
+                                label, host, tls, cf_websocket.CF_TIMEOUT_COOLDOWN)
+                else:
+                    log.warning('[%s] CF WebSocket failed (host=%s tls=%s): %r',
+                                label, host, tls, exc)
+    finally:
+        for task in running:
+            task.cancel()
+        for result in await asyncio.gather(*running, return_exceptions=True):
+            if not isinstance(result, BaseException):
+                await _quiet_close(result)
+    return winner
+
+
+async def _quiet_close(ws: object) -> None:
+    try:
+        await ws.close()  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+def install() -> None:
+    """Puts connect() in place of the core's connect_cf_domains in bridge.py;
+    before cf_outcomes.install(). Idempotent."""
+    from proxy import bridge
+    if getattr(bridge, "_andmtproto_cf_race", False):
+        return
+    bridge.connect_cf_domains = connect
+    bridge._andmtproto_cf_race = True

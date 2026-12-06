@@ -50,10 +50,15 @@ from proxy.utils import DomainCensorFilter, get_link_host
 
 import cf_dns
 import cf_outcomes
+import cf_race
 import h2_rotate
 import log_repeats
 import tls_bypass
 import ws_pool_control
+
+# CF proxy domains are tried with staggered starts, the best first; before
+# cf_outcomes, which wraps the connect function this puts in place.
+cf_race.install()
 
 # Counts the core's CF attempts for the CF recheck and the app's reasons line.
 cf_outcomes.install()
@@ -74,7 +79,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dc_ip": ["2:149.154.167.220", "4:149.154.167.220"],
     "verbose": False,
     "log_max_mb": 5,
-    "buf_kb": 256,
+    # Upstream's is 256: a fixed socket buffer turns off Linux's own sizing, and
+    # 256 KB holds a download to roughly 1-2 MB/s on a 200 ms path (Cloudflare
+    # on mobile data).
+    "buf_kb": 512,
     "pool_size": ws_pool_control.DEFAULT_POOL_SIZE,
     "cfproxy": True,
     "h2": True,
@@ -379,6 +387,7 @@ def _reset_stats(now: float) -> None:
     """Counters start from zero on every start, not once per app process."""
     stats.__init__()  # the core keeps references to this one object
     cf_outcomes.reset()
+    cf_race.reset()
     h2_rotate.rotations = 0
     h2_rotate.failed_requests = 0
     with _samples_lock:
