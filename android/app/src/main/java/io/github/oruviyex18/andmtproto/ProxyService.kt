@@ -86,6 +86,9 @@ class ProxyService : Service() {
     /** Pauses the WebSocket pool a while after the screen goes off; see [onScreen]. */
     private var poolPause: Job? = null
 
+    /** When the screen went off (elapsedRealtime); Long.MAX_VALUE while it's on. */
+    private var screenOffAt = Long.MAX_VALUE
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -106,7 +109,9 @@ class ProxyService : Service() {
             Log.w(TAG, "Cannot follow network changes", e)
         }
         // Before the first start, so a core started with the screen off starts paused.
-        ProxyCore.setPoolPaused(!getSystemService(PowerManager::class.java).isInteractive)
+        val screenOn = getSystemService(PowerManager::class.java).isInteractive
+        ProxyCore.setPoolPaused(!screenOn)
+        if (!screenOn) screenOffAt = SystemClock.elapsedRealtime() // e.g. started at boot or after an update
         // Screen broadcasts come only from the system, which still reaches a not-exported receiver.
         val screen = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -125,9 +130,15 @@ class ProxyService : Service() {
      */
     private fun onScreen(on: Boolean) {
         poolPause?.cancel()
+        val now = SystemClock.elapsedRealtime()
         if (on) {
             ProxyCore.setPoolPaused(false)
+            // Networks forget idle connections after a few minutes: close the dead ones
+            // now, so Telegram reconnects at once instead of waiting on them.
+            if (now - screenOffAt >= SESSION_CHECK_AFTER_MS) ProxyCore.checkSessions()
+            screenOffAt = Long.MAX_VALUE
         } else {
+            screenOffAt = now
             poolPause = scope.launch {
                 delay(POOL_PAUSE_DELAY_MS)
                 ProxyCore.setPoolPaused(true)
@@ -570,6 +581,9 @@ class ProxyService : Service() {
         private const val RECHECK_AFTER_RESTART_MS = 2 * 60_000L
         private const val CF_FAILURE_RECHECK_MS = 10 * 60_000L
         private const val POOL_PAUSE_DELAY_MS = 60_000L
+
+        /** Screen off at least this long: check the WebSocket sessions when it comes on. */
+        private const val SESSION_CHECK_AFTER_MS = 2 * 60_000L
         private const val NEVER = Long.MIN_VALUE / 2
         private const val ACTION_START = "start"
         private const val ACTION_RESTART = "restart"
