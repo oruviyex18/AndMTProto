@@ -58,7 +58,8 @@ class _Record:
     failed_at: float = -math.inf
 
 
-_records: Dict[str, _Record] = {}
+# Per (domain, TLS): a domain can work in one mode and not the other.
+_records: Dict[Tuple[str, bool], _Record] = {}
 
 
 def reset() -> None:
@@ -66,29 +67,30 @@ def reset() -> None:
     _records.clear()
 
 
-def record_ok(name: str, ms: float) -> None:
-    rec = _records.setdefault(name, _Record())
+def record_ok(name: str, tls: bool, ms: float) -> None:
+    rec = _records.setdefault((name, tls), _Record())
     rec.ok_ms = ms if rec.ok_ms is None or rec.failures else rec.ok_ms + _EWMA * (ms - rec.ok_ms)
     rec.failures = 0
 
 
-def record_failure(name: str, now: float) -> None:
-    rec = _records.setdefault(name, _Record())
+def record_failure(name: str, tls: bool, now: float) -> None:
+    rec = _records.setdefault((name, tls), _Record())
     rec.failures += 1
     rec.failed_at = now
 
 
-def _ranked(domains: List[Tuple[str, str]], now: float) -> List[Tuple[str, str]]:
+def _ranked(domains: List[Tuple[str, str]], now: float, tls: bool) -> List[Tuple[str, str]]:
     """The core's order (its current domain for the DC first, the rest shuffled),
-    reordered: the current one while it isn't failing, then domains that opened
-    (fastest first), untried ones, and failing ones (the oldest failure first)."""
+    reordered by how each did in mode `tls` (the one the first tries use): the
+    current one while it isn't failing, then domains that opened (fastest
+    first), untried ones, and failing ones (the oldest failure first)."""
     def failing(name: str) -> bool:
-        rec = _records.get(name)
+        rec = _records.get((name, tls))
         return rec is not None and rec.failures > 0 and now - rec.failed_at < FAILURE_MEMORY_S
 
     def key(item: Tuple[int, Tuple[str, str]]) -> Tuple[int, float, int]:
         index, (name, _) = item
-        rec = _records.get(name)
+        rec = _records.get((name, tls))
         if failing(name):
             return 3, rec.failed_at, index
         if index == 0:
@@ -133,10 +135,12 @@ async def connect(candidates: Iterable[Tuple[str, str]], *, label: str,
     """bridge.connect_cf_domains: (WebSocket, domain name), or None."""
     loop = asyncio.get_running_loop()
     started_at = loop.time()
-    plan = _tries(_ranked(list(candidates), time.monotonic()), secure)
     tls_first = cf_websocket.cf_prefers_tls()
+    plan = _tries(_ranked(list(candidates), time.monotonic(), secure and tls_first), secure)
+    until = cf_websocket._cf_timeout_until
     timeouts = cf_websocket.CF_CONNECT_TIMEOUTS
-    running: Dict[asyncio.Task, Tuple[str, str, bool, float]] = {}
+    # Each try: domain, host, TLS, start time, and the end of a pause it retries.
+    running: Dict[asyncio.Task, Tuple[str, str, bool, float, Optional[float]]] = {}
     tried: Dict[str, Set[bool]] = {}
     next_try = timed_out = 0
     winner: Optional[Tuple[object, str]] = None
@@ -158,50 +162,67 @@ async def connect(candidates: Iterable[Tuple[str, str]], *, label: str,
                 if tls in modes or _cooling(name, tls, time.monotonic()):
                     continue
                 modes.add(tls)
+                # Like the core: a pause that has ended stays in place (inf) while
+                # this try runs, so other connections don't all retry it at once.
+                retry_at = until.get((name, tls))
+                if retry_at is not None:
+                    until[(name, tls)] = math.inf
                 try_s = min(timeout, timeouts[min(timed_out, len(timeouts) - 1)])
                 task = asyncio.ensure_future(cf_websocket.RawWebSocket.connect(
                     host, host, path=path, secure=tls, timeout=try_s))
-                running[task] = (name, host, tls, loop.time())
+                running[task] = (name, host, tls, loop.time(), retry_at)
             if not running:
                 break
             wait_s = STAGGER_S if more() and len(running) < MAX_PARALLEL else None
             done, _ = await asyncio.wait(running, timeout=wait_s,
                                          return_when=asyncio.FIRST_COMPLETED)
             for task in done:
-                name, host, tls, at = running.pop(task)
+                name, host, tls, at, retry_at = running.pop(task)
                 if task.cancelled():
+                    _restore_pause(name, tls, retry_at)
                     continue
                 exc = task.exception()
                 now = time.monotonic()
                 if exc is None:
                     if winner is None:
                         winner = (task.result(), name)
-                        record_ok(name, (loop.time() - at) * 1000)
-                        cf_websocket._cf_timeout_until.pop((name, tls), None)
+                        record_ok(name, tls, (loop.time() - at) * 1000)
+                        until.pop((name, tls), None)
                         stats = cf_websocket._cf_connection_stats
                         if tls:
                             stats.tls += 1
                         else:
                             stats.no_tls += 1
                     else:
+                        until.pop((name, tls), None)
                         await _quiet_close(task.result())
                     continue
-                record_failure(name, now)
+                record_failure(name, tls, now)
                 if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
                     _timed_out(name, tls, now)
                     timed_out += 1
                     log.warning('[%s] CF WebSocket timed out (host=%s tls=%s); retry in %.0fs',
                                 label, host, tls, cf_websocket.CF_TIMEOUT_COOLDOWN)
                 else:
+                    _restore_pause(name, tls, retry_at)
                     log.warning('[%s] CF WebSocket failed (host=%s tls=%s): %r',
                                 label, host, tls, exc)
     finally:
-        for task in running:
+        for task, (name, _, tls, _, retry_at) in running.items():
             task.cancel()
+            _restore_pause(name, tls, retry_at)
         for result in await asyncio.gather(*running, return_exceptions=True):
             if not isinstance(result, BaseException):
                 await _quiet_close(result)
     return winner
+
+
+def _restore_pause(name: str, tls: bool, retry_at: Optional[float]) -> None:
+    """A try of a paused domain ended without a timeout or a WebSocket: its old
+    pause end goes back, as in the core."""
+    until = cf_websocket._cf_timeout_until
+    if retry_at is not None and until.get((name, tls)) == math.inf:
+        until[(name, tls)] = retry_at
 
 
 async def _quiet_close(ws: object) -> None:

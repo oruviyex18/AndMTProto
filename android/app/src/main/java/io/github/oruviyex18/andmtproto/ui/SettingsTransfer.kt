@@ -46,9 +46,14 @@ fun SettingsTransfer(draft: SettingsDraft, onLoaded: (ProxySettings) -> Unit) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var warning by rememberSaveable { mutableStateOf(false) }
+    // The settings on screen when the user chose to save, without the key: they
+    // survive Android closing the app while the file picker is open, and saved UI
+    // state never holds the key. The key is added when the file is written.
+    var keyless by rememberSaveable { mutableStateOf<String?>(null) }
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        // Built here, not kept while the picker is open: saved UI state would hold the key.
-        val settings = (draft.parse() as? SettingsDraft.Parsed.Valid)?.settings
+        val chosen = keyless
+        keyless = null
+        val settings = chosen?.let { SettingsFile.read(it, draft.settings) }
         if (uri == null || settings == null) return@rememberLauncherForActivityResult
         val text = SettingsFile.write(settings)
         scope.launch {
@@ -101,6 +106,8 @@ fun SettingsTransfer(draft: SettingsDraft, onLoaded: (ProxySettings) -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     warning = false
+                    val parsed = draft.parse() as? SettingsDraft.Parsed.Valid ?: return@TextButton
+                    keyless = SettingsFile.write(parsed.settings.copy(secret = ""))
                     create.launch(SettingsFile.FILE_NAME)
                 }) { Text(stringResource(R.string.settings_export_confirm)) }
             },

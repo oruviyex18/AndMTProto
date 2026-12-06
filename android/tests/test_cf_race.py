@@ -1,6 +1,7 @@
 """Tests for the staggered, ranked CF proxy connect
 (android/app/src/main/python/cf_race.py)."""
 import asyncio
+import math
 import os
 import sys
 import time
@@ -132,19 +133,24 @@ def test_timeouts_grow_like_the_cores_and_pause_the_domain(fake_connect):
 
 def test_domains_that_worked_go_first_and_failing_ones_last(fake_connect):
     now = time.monotonic()
-    cf_race.record_ok("fast.example", 200)
-    cf_race.record_ok("slow.example", 900)
-    cf_race.record_failure("bad.example", now)
+    cf_race.record_ok("fast.example", False, 200)
+    cf_race.record_ok("slow.example", False, 900)
+    cf_race.record_failure("bad.example", False, now)
     ranked = cf_race._ranked(_hosts("current.example", "bad.example", "new.example",
-                                    "slow.example", "fast.example"), now)
+                                    "slow.example", "fast.example"), now, False)
     assert [name for name, _ in ranked] == ["current.example", "fast.example", "slow.example",
                                             "new.example", "bad.example"]
     # The core's current domain goes back once it fails; an old failure is forgotten.
-    cf_race.record_failure("current.example", now + 0.5)
-    ranked = cf_race._ranked(_hosts("current.example", "bad.example"), now + 1)
+    cf_race.record_failure("current.example", False, now + 0.5)
+    ranked = cf_race._ranked(_hosts("current.example", "bad.example"), now + 1, False)
     assert [name for name, _ in ranked] == ["bad.example", "current.example"]
-    ranked = cf_race._ranked(_hosts("new.example", "bad.example"), now + cf_race.FAILURE_MEMORY_S + 1)
+    ranked = cf_race._ranked(_hosts("new.example", "bad.example"),
+                             now + cf_race.FAILURE_MEMORY_S + 1, False)
     assert [name for name, _ in ranked] == ["new.example", "bad.example"]
+    # A failure over port 80 doesn't rank the domain down for TLS tries.
+    cf_race.record_ok("bad.example", True, 100)
+    ranked = cf_race._ranked(_hosts("new.example", "bad.example", "other.example"), now + 1, True)
+    assert [name for name, _ in ranked] == ["new.example", "bad.example", "other.example"]
 
 
 def test_a_success_counts_for_the_cores_tls_preference(fake_connect):
@@ -183,3 +189,25 @@ def test_a_cancelled_connect_cancels_its_tries(fake_connect):
             await task
     asyncio.run(scenario())
     assert len(tries) == 1 and opened == []
+
+
+def test_a_pause_that_ended_is_retried_by_one_connection_at_a_time(fake_connect):
+    """Like the core: while one connection retries a domain whose pause ended,
+    others skip it; when that try ends without a timeout, the old pause end is back."""
+    plan, tries, _ = fake_connect
+    plan["slow.example"] = ("hang", 0)
+    plan["b.example"] = ("open", 0.2)
+    ended = time.monotonic() - 1
+    cf_websocket._cf_timeout_until[("slow.example", False)] = ended
+
+    async def scenario():
+        first = asyncio.ensure_future(cf_race.connect(_hosts("slow.example", "b.example"),
+                                                      label="t", secure=False))
+        await asyncio.sleep(0.02)
+        assert cf_websocket._cf_timeout_until[("slow.example", False)] == math.inf
+        second = await cf_race.connect(_hosts("slow.example", "b.example"), label="t", secure=False)
+        return await first, second
+    first, second = asyncio.run(scenario())
+    assert first[1] == "b.example" and second[1] == "b.example"
+    assert [host for host, _, _ in tries].count("kws2.slow.example") == 1
+    assert cf_websocket._cf_timeout_until[("slow.example", False)] == ended
