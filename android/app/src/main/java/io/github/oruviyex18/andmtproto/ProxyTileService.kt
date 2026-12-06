@@ -70,7 +70,9 @@ class ProxyTileService : TileService() {
 
     private fun update(status: ProxyStatus) {
         val tile = qsTile ?: return
-        tile.state = if (status.running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        // While a tap's wish is pending, the tile keeps showing it rather than the old state.
+        val shown = shownRunning(status.running, asked, askedAt, SystemClock.elapsedRealtime())
+        tile.state = if (shown) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
             val settings = SettingsStore(this).load()
             tile.subtitle = if (status.running) "${settings.host}:${settings.port}" else null
@@ -93,9 +95,13 @@ class ProxyTileService : TileService() {
          * [PENDING_MS]): a quick second tap after "stop" starts the proxy again
          * instead of stopping it twice.
          */
-        internal fun nextStart(running: Boolean, asked: Boolean?, askedAt: Long, now: Long): Boolean {
+        internal fun nextStart(running: Boolean, asked: Boolean?, askedAt: Long, now: Long): Boolean =
+            !shownRunning(running, asked, askedAt, now)
+
+        /** The state the tile shows: the last tap's wish while pending, else [running]. */
+        internal fun shownRunning(running: Boolean, asked: Boolean?, askedAt: Long, now: Long): Boolean {
             val pending = asked != null && asked != running && now - askedAt < PENDING_MS
-            return if (pending) !asked!! else !running
+            return if (pending) asked!! else running
         }
     }
 }

@@ -597,7 +597,9 @@ def test_a_slow_direct_websocket_gives_way_to_the_fallback(monkeypatch):
     assert not opened.closed
 
 
-def test_a_late_websocket_closes_while_the_pool_is_paused(monkeypatch):
+def test_a_late_websocket_waits_for_the_next_connection_while_paused(monkeypatch):
+    """Paused, a WebSocket that opened late is held, and the next connection gets
+    it at once instead of opening another one."""
     ws_pool = _fresh_routes(monkeypatch, paused=True)
     monkeypatch.setattr(ws_pool_control, "HEAD_START_S", 0.05)
     monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_FIRST_TRY_S", 1.0)
@@ -614,8 +616,16 @@ def test_a_late_websocket_closes_while_the_pool_is_paused(monkeypatch):
         await asyncio.sleep(0.4)
         return ws
     monkeypatch.setattr(ws_pool_control, "_open_ws", open_ws)
-    assert asyncio.run(scenario()) is None
-    assert opened.closed
+    monkeypatch.setattr(ws_pool_control, "_held", {})
+    monkeypatch.setattr(ws_pool, "_is_stale", lambda ws, created, now: ws.closed)
+
+    async def next_connection():
+        assert await scenario() is None
+        started = time.monotonic()
+        ws = await ws_pool.get(2, False)
+        return ws, time.monotonic() - started
+    ws, waited = asyncio.run(next_connection())
+    assert ws is opened and not opened.closed and waited < 0.05
 
 
 def test_without_a_fallback_the_direct_websocket_gets_its_whole_time(monkeypatch):
@@ -665,3 +675,34 @@ def test_reset_drops_idle_connections_at_once():
         cf_worker_pool.reset()
     asyncio.run(scenario())
     assert direct.writer.transport.aborted and worker.writer.transport.aborted
+
+
+def test_reset_skips_tries_of_an_earlier_loop_and_drops_held_websockets(monkeypatch):
+    """A late try left from an earlier core's loop isn't cancelled (that loop is
+    closed); held WebSockets are dropped."""
+    from proxy.pool import ws_pool
+    old_loop = asyncio.new_event_loop()
+    old_task = old_loop.create_task(asyncio.sleep(3600))
+    old_loop.close()
+
+    class _Transport:
+        aborted = False
+
+        def abort(self):
+            self.aborted = True
+
+    class _Writer:
+        transport = _Transport()
+
+    class _Ws:
+        writer = _Writer()
+
+    held = _Ws()
+    monkeypatch.setattr(ws_pool_control, "_late_tries", {old_task})
+    monkeypatch.setattr(ws_pool_control, "_held", {(2, False, False): __import__("collections").deque([(held, 0.0)])})
+
+    async def scenario():
+        ws_pool.reset()
+    asyncio.run(scenario())
+    assert ws_pool_control._late_tries == set()
+    assert ws_pool_control._held == {} and held.writer.transport.aborted

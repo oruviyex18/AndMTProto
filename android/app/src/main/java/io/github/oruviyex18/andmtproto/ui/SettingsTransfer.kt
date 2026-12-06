@@ -46,13 +46,11 @@ fun SettingsTransfer(draft: SettingsDraft, onLoaded: (ProxySettings) -> Unit) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var warning by rememberSaveable { mutableStateOf(false) }
-    // The settings to write, kept from the moment the user chose to save.
-    var pending by rememberSaveable { mutableStateOf<String?>(null) }
-
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val text = pending
-        pending = null
-        if (uri == null || text == null) return@rememberLauncherForActivityResult
+        // Built here, not kept while the picker is open: saved UI state would hold the key.
+        val settings = (draft.parse() as? SettingsDraft.Parsed.Valid)?.settings
+        if (uri == null || settings == null) return@rememberLauncherForActivityResult
+        val text = SettingsFile.write(settings)
         scope.launch {
             val ok = withContext(Dispatchers.IO) { writeText(context, uri, text) }
             context.toast(if (ok) R.string.settings_file_saved else R.string.settings_file_write_failed)
@@ -86,10 +84,7 @@ fun SettingsTransfer(draft: SettingsDraft, onLoaded: (ProxySettings) -> Unit) {
                     is SettingsDraft.Parsed.NotANumber -> context.toast(
                         resources.getString(R.string.invalid_number, resources.getString(parsed.field))
                     )
-                    is SettingsDraft.Parsed.Valid -> {
-                        pending = SettingsFile.write(parsed.settings)
-                        warning = true
-                    }
+                    is SettingsDraft.Parsed.Valid -> warning = true
                 }
             }) { Text(stringResource(R.string.settings_export)) }
             OutlinedButton(onClick = {
@@ -100,7 +95,7 @@ fun SettingsTransfer(draft: SettingsDraft, onLoaded: (ProxySettings) -> Unit) {
 
     if (warning) {
         AlertDialog(
-            onDismissRequest = { warning = false; pending = null },
+            onDismissRequest = { warning = false },
             title = { Text(stringResource(R.string.settings_export)) },
             text = { Text(stringResource(R.string.settings_export_warning)) },
             confirmButton = {
@@ -110,7 +105,7 @@ fun SettingsTransfer(draft: SettingsDraft, onLoaded: (ProxySettings) -> Unit) {
                 }) { Text(stringResource(R.string.settings_export_confirm)) }
             },
             dismissButton = {
-                TextButton(onClick = { warning = false; pending = null }) {
+                TextButton(onClick = { warning = false }) {
                     Text(stringResource(android.R.string.cancel))
                 }
             },

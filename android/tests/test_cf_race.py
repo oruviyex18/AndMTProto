@@ -92,12 +92,28 @@ def test_a_second_websocket_that_opens_is_closed(fake_connect):
     assert [w.closed for w in opened] in ([False], [False, True])
 
 
-def test_tries_alternate_tls_and_port_80_from_the_preferred_one(fake_connect):
+def test_tls_stays_the_mode_until_a_timeout_like_the_cores(fake_connect):
+    """Fast failures keep the preferred mode (TLS here); the other mode comes in
+    the second pass, and after a timeout, as in the core."""
     plan, tries, _ = fake_connect
     assert _connect(["a.example", "b.example"], secure=True) is None
     modes = [(host.split(".", 1)[1], tls) for host, tls, _ in tries]
-    assert modes == [("a.example", True), ("b.example", False),
-                     ("a.example", False), ("b.example", True)]
+    assert modes == [("a.example", True), ("b.example", True),
+                     ("a.example", False), ("b.example", False)]
+    tries.clear()
+    cf_websocket.reset_cf_timeouts()
+    cf_race.reset()
+    plan["a.example"] = ("timeout", 0)
+    plan[("b.example", False)] = ("open", 0)
+    assert _connect(["a.example", "b.example"], secure=True)[1] == "b.example"
+    assert [(host.split(".", 1)[1], tls) for host, tls, _ in tries] == [
+        ("a.example", True), ("b.example", False)]
+
+
+def test_a_single_domain_gets_both_modes(fake_connect):
+    _, tries, _ = fake_connect
+    assert _connect(["a.example"], secure=True) is None
+    assert [tls for _, tls, _ in tries] == [True, False]
 
 
 def test_timeouts_grow_like_the_cores_and_pause_the_domain(fake_connect):
@@ -140,11 +156,19 @@ def test_a_success_counts_for_the_cores_tls_preference(fake_connect):
     assert (stats.tls, stats.no_tls) == (0, 1)
 
 
-def test_tries_stop_at_the_limit(fake_connect, monkeypatch):
-    _, tries, _ = fake_connect
-    monkeypatch.setattr(cf_race, "MAX_TRIES", 3)
-    assert _connect([f"d{i}.example" for i in range(6)]) is None
-    assert len(tries) == 3
+def test_tries_stop_after_the_cores_number_of_timeouts(fake_connect):
+    plan, tries, _ = fake_connect
+    for i in range(8):
+        plan[f"d{i}.example"] = ("timeout", 0)
+    assert _connect([f"d{i}.example" for i in range(8)]) is None
+    assert len(tries) == len(cf_websocket.CF_CONNECT_TIMEOUTS)
+
+
+def test_fast_failures_dont_use_up_the_tries(fake_connect):
+    plan, tries, _ = fake_connect
+    plan["d9.example"] = ("open", 0)
+    assert _connect([f"d{i}.example" for i in range(10)])[1] == "d9.example"
+    assert len(tries) == 10
 
 
 def test_a_cancelled_connect_cancels_its_tries(fake_connect):

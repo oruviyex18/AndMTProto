@@ -26,4 +26,11 @@ class TileTapTest {
         // The start failed long ago: the state decides.
         assertTrue(ProxyTileService.nextStart(running = false, asked = true, askedAt = 0, now = 10_000))
     }
+
+    @Test
+    fun theTileShowsAPendingWish() {
+        // Stop asked, the old status still says running: the tile shows stopped.
+        assertFalse(ProxyTileService.shownRunning(running = true, asked = false, askedAt = 9_500, now = 10_000))
+        assertTrue(ProxyTileService.shownRunning(running = true, asked = null, askedAt = 0, now = 10_000))
+    }
 }
