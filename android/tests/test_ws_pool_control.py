@@ -728,8 +728,9 @@ def test_held_websockets_close_after_the_pools_lifetime_and_on_resume(monkeypatc
         assert expiring.closed and not ws_pool_control._held[key]
         monkeypatch.setattr(ws_pool, "WS_POOL_MAX_AGE", 3600)
         await keep(staying)
-        await ws_pool_control._drop_held()  # the screen came on
-        await asyncio.sleep(0)
+        ws_pool_control._drop_held()  # the screen came on: nothing to wait for
+        assert ws_pool_control._held == {}
+        await asyncio.sleep(0.01)  # the close runs in the background
         return staying
     staying = asyncio.run(scenario())
     assert staying.closed and ws_pool_control._held == {}
