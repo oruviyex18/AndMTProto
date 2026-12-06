@@ -1,14 +1,17 @@
 package io.github.oruviyex18.andmtproto.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.AppOpsManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Build
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -37,9 +40,24 @@ internal fun Context.toast(text: String) {
     Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 }
 
-internal fun Context.copyToClipboard(text: String, @StringRes copied: Int = R.string.link_copied) {
-    getSystemService(ClipboardManager::class.java)
-        .setPrimaryClip(ClipData.newPlainText("AndMTProto", text))
+/**
+ * Copies [text]. [sensitive] (the proxy link, which holds the secret) keeps it out
+ * of Android 13+'s clipboard preview, and keyboards that honour the flag leave it
+ * out of their clipboard history.
+ */
+internal fun Context.copyToClipboard(
+    text: String,
+    @StringRes copied: Int = R.string.link_copied,
+    sensitive: Boolean = false,
+) {
+    val clip = ClipData.newPlainText("AndMTProto", text)
+    if (sensitive) {
+        clip.description.extras = PersistableBundle().apply {
+            // ClipDescription.EXTRA_IS_SENSITIVE on Android 13+; older versions ignore it.
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+    }
+    getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
     toast(copied)
 }
 
@@ -131,4 +149,11 @@ internal val isMiui: Boolean by lazy {
     // MIUI sets the first, HyperOS both (e.g. "V816" and "OS3.0").
     val versions = listOf("ro.miui.ui.version.name", "ro.mi.os.version.name").map(::systemProperty)
     versions.all { it == null } || versions.any { !it.isNullOrEmpty() }
+}
+
+/** The activity behind this context (Compose hands out a wrapper), or null. */
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

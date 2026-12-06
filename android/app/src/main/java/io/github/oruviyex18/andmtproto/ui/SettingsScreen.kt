@@ -131,7 +131,7 @@ private fun LinkSheet(vm: MainViewModel, onDismiss: () -> Unit) {
             Button(onClick = { vm.link()?.let(context::openInTelegram) }, Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.action_open_telegram))
             }
-            OutlinedButton(onClick = { vm.link()?.let { context.copyToClipboard(it) } }, Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { vm.link()?.let { context.copyToClipboard(it, sensitive = true) } }, Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.copy_link))
             }
         }
