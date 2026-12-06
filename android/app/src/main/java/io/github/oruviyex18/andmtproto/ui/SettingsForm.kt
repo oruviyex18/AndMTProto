@@ -1,6 +1,7 @@
 package io.github.oruviyex18.andmtproto.ui
 
 import android.os.Build
+import android.view.WindowManager
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -190,6 +192,14 @@ private fun Section(@StringRes title: Int, content: @Composable () -> Unit) {
 @Composable
 private fun SecretField(secret: String, onChange: (String) -> Unit, onNew: () -> Unit) {
     var visible by rememberSaveable { mutableStateOf(false) }
+    // While it's shown, no screenshots and no recent-apps thumbnail with it.
+    val window = LocalContext.current.findActivity()?.window
+    DisposableEffect(visible, window) {
+        // The value this effect started with: onDispose runs after [visible] has changed.
+        val shown = visible
+        if (shown) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { if (shown) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
     OutlinedTextField(
         value = secret, onValueChange = onChange, singleLine = true,
         label = { Text(stringResource(R.string.secret)) },

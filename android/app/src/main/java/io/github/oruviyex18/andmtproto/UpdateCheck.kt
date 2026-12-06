@@ -16,6 +16,8 @@ import androidx.core.content.edit
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
@@ -30,6 +32,8 @@ object UpdateCheck {
     private const val LATEST_URL =
         "https://api.github.com/repos/oruviyex18/AndMTProto/releases/latest"
     private const val TAG_PREFIX = "android-v"
+    private const val REPO_PATH = "/oruviyex18/AndMTProto/"
+    private const val RELEASES_PAGE = "https://github.com/oruviyex18/AndMTProto/releases/latest"
     private const val PREFS = "update_check"
     private const val KEY_NOTIFIED = "notified_version"
     private const val KEY_LATEST = "latest_version"
@@ -54,8 +58,9 @@ object UpdateCheck {
         if (prefs.getString(KEY_DISMISSED, null) == version) return null
         return Available(
             version,
-            prefs.getString(KEY_LATEST_URL, null).orEmpty(),
-            prefs.getString(KEY_LATEST_APK, null).orEmpty(),
+            // Checked again here: older versions saved the links unchecked.
+            ownLink(prefs.getString(KEY_LATEST_URL, null).orEmpty()).ifEmpty { RELEASES_PAGE },
+            ownLink(prefs.getString(KEY_LATEST_APK, null).orEmpty()),
         )
     }
 
@@ -142,12 +147,29 @@ object UpdateCheck {
                 .firstOrNull { it.optString("name").endsWith(".apk") }
             return Release(
                 version = tag.removePrefix(TAG_PREFIX),
-                pageUrl = o.optString("html_url"),
-                apkUrl = apk?.optString("browser_download_url").orEmpty(),
+                pageUrl = ownLink(o.optString("html_url")).ifEmpty { RELEASES_PAGE },
+                apkUrl = ownLink(apk?.optString("browser_download_url").orEmpty()),
             )
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * [url] if it leads into this project on GitHub, else empty. The update card
+     * opens the release page and the APK link from GitHub's answer in the browser,
+     * so nothing else gets opened as "the update".
+     */
+    internal fun ownLink(url: String): String {
+        val uri = try {
+            URI(url).normalize()
+        } catch (_: URISyntaxException) {
+            return ""
+        }
+        val ours = uri.scheme == "https" && uri.host == "github.com" && uri.port == -1 &&
+            uri.userInfo == null && uri.path.orEmpty().startsWith(REPO_PATH) &&
+            ".." !in uri.path // also an encoded "%2e%2e", which normalize() leaves
+        return if (ours) url else ""
     }
 
     /** True if [candidate] is a later "1.11.4-android.3"-style version than [current]. */

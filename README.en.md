@@ -40,6 +40,8 @@
 > AndMTProto collects no data and talks to no servers other than Telegram, Cloudflare (the fallback route through the shared CF proxy or your own domains and Worker) and GitHub (where the current list of CF proxy domains is downloaded from, and where it checks once a day whether a new AndMTProto version is out; you can turn the check off in the settings). The proxy listens only on `127.0.0.1`, so only Telegram on the same phone can connect to it. All the code is open in this repository, and the APKs are built from it by GitHub Actions.
 >
 > **Download the APK only from [this repository's releases page](https://github.com/oruviyex18/AndMTProto/releases).** Every release since `1.11.2-android.2` is signed with the same AndMTProto key (certificate SHA-256 starts with `14:03:0C:3F`), so Android won't install a tampered build over it.
+>
+> Other people's repositories with look-alike names such as "TG WS Proxy fix for Telegram" keep appearing on GitHub and are re-created daily. They have nothing to do with AndMTProto or the original tg-ws-proxy, and their builds may contain anything. Don't install APKs from them. If an APK from the releases page won't install over the "AndMTProto" you have (Android reports a conflict with the installed app), the installed one is someone else's build: uninstall it and install AndMTProto again.
 
 # AndMTProto (TG WS Proxy for Android)
 

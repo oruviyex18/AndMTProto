@@ -121,7 +121,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 TelegramCard(
                     state = telegramCardState(linked, status.badRecent),
                     onOpen = { vm.link()?.let(context::openInTelegram) },
-                    onCopy = { vm.link()?.let(context::copyToClipboard) },
+                    onCopy = { vm.link()?.let { context.copyToClipboard(it, sensitive = true) } },
                 )
             }
             if (status.state == ProxyState.RUNNING) {
