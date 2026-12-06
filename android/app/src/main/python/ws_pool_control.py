@@ -172,6 +172,8 @@ async def _apply_pool_state() -> None:
                 if paused:
                     await _pause_pool(pool)
                 else:
+                    if pool is ws_pool:
+                        await _drop_held()
                     await pool.warmup()  # it skips keys still backing off
             except Exception as exc:  # pool internals changed upstream
                 log.warning("Cannot %s the WebSocket pool: %r",
@@ -327,6 +329,9 @@ def _keep_late_ws(task: "asyncio.Task[Optional[RawWebSocket]]",
         held = _held.setdefault(key, collections.deque())
         if len(held) < max(1, _pool_size):
             held.append((ws, now))
+            # Closed after the pool's own lifetime if no connection takes it.
+            asyncio.get_running_loop().call_later(
+                ws_pool.WS_POOL_MAX_AGE, _expire_held, key, ws)
             return
     else:
         bucket = ws_pool._idle.get(key)
@@ -350,6 +355,26 @@ def _take_held(key: Tuple[int, bool, bool]) -> Optional[RawWebSocket]:
             return ws
         _close_soon(ws)
     return None
+
+
+def _expire_held(key: Tuple[int, bool, bool], ws: RawWebSocket) -> None:
+    """A held WebSocket no connection took within the pool's lifetime closes."""
+    held = _held.get(key)
+    if not held:
+        return
+    for item in list(held):
+        if item[0] is ws:
+            held.remove(item)
+            _close_soon(ws)
+            return
+
+
+async def _drop_held() -> None:
+    """The screen is on and the pool fills again: held WebSockets close, the
+    pool serves the next connections."""
+    closing = [ws_pool._quiet_close(ws) for held in _held.values() for ws, _ in held]
+    _held.clear()
+    await asyncio.gather(*closing, return_exceptions=True)
 
 
 def _close_soon(ws: RawWebSocket) -> None:

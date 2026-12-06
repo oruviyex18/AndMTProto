@@ -75,7 +75,7 @@ class ProxyTileService : TileService() {
         tile.state = if (shown) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
             val settings = SettingsStore(this).load()
-            tile.subtitle = if (status.running) "${settings.host}:${settings.port}" else null
+            tile.subtitle = if (shown) "${settings.host}:${settings.port}" else null
         }
         tile.updateTile()
     }

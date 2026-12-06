@@ -706,3 +706,30 @@ def test_reset_skips_tries_of_an_earlier_loop_and_drops_held_websockets(monkeypa
     asyncio.run(scenario())
     assert ws_pool_control._late_tries == set()
     assert ws_pool_control._held == {} and held.writer.transport.aborted
+
+
+def test_held_websockets_close_after_the_pools_lifetime_and_on_resume(monkeypatch):
+    """A held WebSocket no connection takes closes after WS_POOL_MAX_AGE; when
+    the pool resumes, the held ones close at once."""
+    ws_pool = _fresh_routes(monkeypatch, paused=True)
+    monkeypatch.setattr(ws_pool_control, "_held", {})
+    monkeypatch.setattr(ws_pool, "WS_POOL_MAX_AGE", 0.05)
+    key = (2, False, False)
+
+    async def keep(ws):
+        task = asyncio.get_running_loop().create_future()
+        task.set_result(ws)
+        ws_pool_control._keep_late_ws(task, key)
+
+    async def scenario():
+        expiring, staying = _PooledWs(), _PooledWs()
+        await keep(expiring)
+        await asyncio.sleep(0.1)  # its lifetime passes
+        assert expiring.closed and not ws_pool_control._held[key]
+        monkeypatch.setattr(ws_pool, "WS_POOL_MAX_AGE", 3600)
+        await keep(staying)
+        await ws_pool_control._drop_held()  # the screen came on
+        await asyncio.sleep(0)
+        return staying
+    staying = asyncio.run(scenario())
+    assert staying.closed and ws_pool_control._held == {}
