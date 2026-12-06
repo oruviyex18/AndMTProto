@@ -46,8 +46,20 @@ class BootReceiver : BroadcastReceiver() {
         internal fun firstForBoot(handledBoot: Int, boot: Int): Boolean = boot < 0 || boot != handledBoot
 
         /**
+         * The user stopped the proxy: a BOOT_COMPLETED that still arrives in this boot
+         * (late, or delivered again by HyperOS) mustn't start it again.
+         */
+        fun markBootHandled(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+                putInt(KEY_HANDLED_BOOT, ProxyWatch.bootCount(context))
+            }
+        }
+
+        /**
          * The receiver is disabled in the manifest, so the app doesn't wake up at boot
-         * unless the user asked for it; [SettingsStore.save] keeps it in step.
+         * unless the user asked for it; [SettingsStore.save] keeps it in step. Only a
+         * change is applied: App.onCreate calls this at every start, and right after
+         * such a call HyperOS delivered BOOT_COMPLETED again (6 Dec 2026).
          */
         fun setEnabled(context: Context, enabled: Boolean) {
             val state = if (enabled) {
@@ -55,9 +67,10 @@ class BootReceiver : BroadcastReceiver() {
             } else {
                 PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
             }
-            context.packageManager.setComponentEnabledSetting(
-                ComponentName(context, BootReceiver::class.java), state, PackageManager.DONT_KILL_APP
-            )
+            val component = ComponentName(context, BootReceiver::class.java)
+            val pm = context.packageManager
+            if (pm.getComponentEnabledSetting(component) == state) return
+            pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
         }
     }
 }

@@ -138,6 +138,7 @@ class ProxyService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             ProxyWatch.setWanted(this, false)
+            BootReceiver.markBootHandled(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -597,6 +598,7 @@ class ProxyService : Service() {
 
         fun stop(context: Context) {
             ProxyWatch.setWanted(context, false)
+            BootReceiver.markBootHandled(context)
             context.stopService(Intent(context, ProxyService::class.java))
         }
 

@@ -122,9 +122,12 @@ fun LogSheet(onDismiss: () -> Unit) {
     }
 
     // Short enough that the sheet stays below the status bar (its padding is fixed, see
-    // below): the rest of the sheet takes about 400 dp.
-    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-    val logHeight = (windowHeight - 400.dp).coerceIn(160.dp, 420.dp)
+    // below): the rest of the sheet takes about 400 dp. Where even that doesn't fit
+    // (landscape), the whole sheet scrolls. Before the window is measured its size
+    // is 0: the usual height then, so the sheet doesn't grow while it opens.
+    val windowPx = LocalWindowInfo.current.containerSize.height
+    val windowHeight = with(LocalDensity.current) { windowPx.toDp() }
+    val logHeight = if (windowPx == 0) 420.dp else (windowHeight - 400.dp).coerceIn(160.dp, 420.dp)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -135,7 +138,10 @@ fun LogSheet(onDismiss: () -> Unit) {
         // moved its top position, and it settled again.
         contentWindowInsets = { WindowInsets.navigationBars },
     ) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.logs), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = { refreshes++ }) { Text(stringResource(R.string.refresh)) }
