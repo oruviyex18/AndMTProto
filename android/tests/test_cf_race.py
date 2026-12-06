@@ -1,0 +1,213 @@
+"""Tests for the staggered, ranked CF proxy connect
+(android/app/src/main/python/cf_race.py)."""
+import asyncio
+import math
+import os
+import sys
+import time
+
+import pytest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, 'android', 'app', 'src', 'main', 'python'))
+
+import android_entry  # noqa: E402,F401  (installs cf_race before cf_outcomes)
+import cf_race  # noqa: E402
+from proxy import cf_websocket, raw_websocket  # noqa: E402
+
+
+class _Ws:
+    def __init__(self, host):
+        self.host = host
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def fake_connect(monkeypatch):
+    """RawWebSocket.connect by name: {"a.example": ("open", 0.1)} opens after 0.1 s;
+    "reset" fails at once, "timeout" times out, "hang" never answers. Returns
+    the plan to fill in, the (host, tls, timeout) tries and the WebSockets opened."""
+    plan, tries, opened = {}, [], []
+
+    async def connect(host, domain, *, path, secure, timeout):
+        tries.append((host, secure, timeout))
+        name = host.split(".", 1)[1]
+        kind, delay = plan.get((name, secure), plan.get(name, ("reset", 0)))
+        await asyncio.sleep(delay)
+        if kind == "open":
+            ws = _Ws(host)
+            opened.append(ws)
+            return ws
+        if kind == "timeout":
+            raise asyncio.TimeoutError()
+        if kind == "hang":
+            await asyncio.sleep(3600)
+        raise ConnectionResetError()
+    monkeypatch.setattr(raw_websocket.RawWebSocket, "connect", staticmethod(connect))
+    monkeypatch.setattr(cf_race, "STAGGER_S", 0.05)
+    cf_websocket.reset_cf_timeouts()
+    cf_race.reset()
+    yield plan, tries, opened
+    cf_websocket.reset_cf_timeouts()
+    cf_race.reset()
+
+
+def _hosts(*names):
+    return [(name, "kws2." + name) for name in names]
+
+
+def _connect(names, secure=False):
+    return asyncio.run(cf_race.connect(_hosts(*names), label="t", secure=secure))
+
+
+def test_a_hanging_domain_doesnt_hold_up_the_next(fake_connect):
+    plan, tries, opened = fake_connect
+    plan["slow.example"] = ("hang", 0)
+    plan["good.example"] = ("open", 0.01)
+    started = time.monotonic()
+    ws, name = _connect(["slow.example", "good.example"])
+    assert name == "good.example" and ws is opened[0]
+    assert time.monotonic() - started < 1.0  # not the 3 s timeout of the first
+    assert [host for host, _, _ in tries] == ["kws2.slow.example", "kws2.good.example"]
+
+
+def test_a_failure_starts_the_next_try_at_once(fake_connect, monkeypatch):
+    plan, tries, _ = fake_connect
+    monkeypatch.setattr(cf_race, "STAGGER_S", 5.0)
+    plan["good.example"] = ("open", 0)
+    started = time.monotonic()
+    assert _connect(["bad.example", "good.example"])[1] == "good.example"
+    assert time.monotonic() - started < 1.0
+
+
+def test_a_second_websocket_that_opens_is_closed(fake_connect):
+    plan, _, opened = fake_connect
+    plan["a.example"] = ("open", 0.08)
+    plan["b.example"] = ("open", 0.08)
+    ws, name = _connect(["a.example", "b.example"])
+    assert name == "a.example"
+    assert [w.closed for w in opened] in ([False], [False, True])
+
+
+def test_tls_stays_the_mode_until_a_timeout_like_the_cores(fake_connect):
+    """Fast failures keep the preferred mode (TLS here); the other mode comes in
+    the second pass, and after a timeout, as in the core."""
+    plan, tries, _ = fake_connect
+    assert _connect(["a.example", "b.example"], secure=True) is None
+    modes = [(host.split(".", 1)[1], tls) for host, tls, _ in tries]
+    assert modes == [("a.example", True), ("b.example", True),
+                     ("a.example", False), ("b.example", False)]
+    tries.clear()
+    cf_websocket.reset_cf_timeouts()
+    cf_race.reset()
+    plan["a.example"] = ("timeout", 0)
+    plan[("b.example", False)] = ("open", 0)
+    assert _connect(["a.example", "b.example"], secure=True)[1] == "b.example"
+    assert [(host.split(".", 1)[1], tls) for host, tls, _ in tries] == [
+        ("a.example", True), ("b.example", False)]
+
+
+def test_a_single_domain_gets_both_modes(fake_connect):
+    _, tries, _ = fake_connect
+    assert _connect(["a.example"], secure=True) is None
+    assert [tls for _, tls, _ in tries] == [True, False]
+
+
+def test_timeouts_grow_like_the_cores_and_pause_the_domain(fake_connect):
+    plan, tries, _ = fake_connect
+    plan["a.example"] = ("timeout", 0)
+    plan["b.example"] = ("timeout", 0)
+    plan["c.example"] = ("timeout", 0)
+    assert _connect(["a.example", "b.example", "c.example"]) is None
+    assert [t for _, _, t in tries] == list(cf_websocket.CF_CONNECT_TIMEOUTS[:3])
+    assert ("a.example", False) in cf_websocket._cf_timeout_until
+    tries.clear()
+    plan["d.example"] = ("open", 0)
+    assert _connect(["a.example", "d.example"])[1] == "d.example"
+    assert [host for host, _, _ in tries] == ["kws2.d.example"]  # a.example sits out
+
+
+def test_domains_that_worked_go_first_and_failing_ones_last(fake_connect):
+    now = time.monotonic()
+    cf_race.record_ok("fast.example", False, 200)
+    cf_race.record_ok("slow.example", False, 900)
+    cf_race.record_failure("bad.example", False, now)
+    ranked = cf_race._ranked(_hosts("current.example", "bad.example", "new.example",
+                                    "slow.example", "fast.example"), now, False)
+    assert [name for name, _ in ranked] == ["current.example", "fast.example", "slow.example",
+                                            "new.example", "bad.example"]
+    # The core's current domain goes back once it fails; an old failure is forgotten.
+    cf_race.record_failure("current.example", False, now + 0.5)
+    ranked = cf_race._ranked(_hosts("current.example", "bad.example"), now + 1, False)
+    assert [name for name, _ in ranked] == ["bad.example", "current.example"]
+    ranked = cf_race._ranked(_hosts("new.example", "bad.example"),
+                             now + cf_race.FAILURE_MEMORY_S + 1, False)
+    assert [name for name, _ in ranked] == ["new.example", "bad.example"]
+    # A failure over port 80 doesn't rank the domain down for TLS tries.
+    cf_race.record_ok("bad.example", True, 100)
+    ranked = cf_race._ranked(_hosts("new.example", "bad.example", "other.example"), now + 1, True)
+    assert [name for name, _ in ranked] == ["new.example", "bad.example", "other.example"]
+
+
+def test_a_success_counts_for_the_cores_tls_preference(fake_connect):
+    plan, _, _ = fake_connect
+    plan[("a.example", False)] = ("open", 0)
+    stats = cf_websocket._cf_connection_stats
+    assert (stats.tls, stats.no_tls) == (0, 0)
+    assert _connect(["a.example"], secure=True)[1] == "a.example"
+    assert (stats.tls, stats.no_tls) == (0, 1)
+
+
+def test_tries_stop_after_the_cores_number_of_timeouts(fake_connect):
+    plan, tries, _ = fake_connect
+    for i in range(8):
+        plan[f"d{i}.example"] = ("timeout", 0)
+    assert _connect([f"d{i}.example" for i in range(8)]) is None
+    assert len(tries) == len(cf_websocket.CF_CONNECT_TIMEOUTS)
+
+
+def test_fast_failures_dont_use_up_the_tries(fake_connect):
+    plan, tries, _ = fake_connect
+    plan["d9.example"] = ("open", 0)
+    assert _connect([f"d{i}.example" for i in range(10)])[1] == "d9.example"
+    assert len(tries) == 10
+
+
+def test_a_cancelled_connect_cancels_its_tries(fake_connect):
+    plan, tries, opened = fake_connect
+    plan["a.example"] = ("hang", 0)
+
+    async def scenario():
+        task = asyncio.ensure_future(cf_race.connect(_hosts("a.example"), label="t", secure=False))
+        await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(scenario())
+    assert len(tries) == 1 and opened == []
+
+
+def test_a_pause_that_ended_is_retried_by_one_connection_at_a_time(fake_connect):
+    """Like the core: while one connection retries a domain whose pause ended,
+    others skip it; when that try ends without a timeout, the old pause end is back."""
+    plan, tries, _ = fake_connect
+    plan["slow.example"] = ("hang", 0)
+    plan["b.example"] = ("open", 0.2)
+    ended = time.monotonic() - 1
+    cf_websocket._cf_timeout_until[("slow.example", False)] = ended
+
+    async def scenario():
+        first = asyncio.ensure_future(cf_race.connect(_hosts("slow.example", "b.example"),
+                                                      label="t", secure=False))
+        await asyncio.sleep(0.02)
+        assert cf_websocket._cf_timeout_until[("slow.example", False)] == math.inf
+        second = await cf_race.connect(_hosts("slow.example", "b.example"), label="t", secure=False)
+        return await first, second
+    first, second = asyncio.run(scenario())
+    assert first[1] == "b.example" and second[1] == "b.example"
+    assert [host for host, _, _ in tries].count("kws2.slow.example") == 1
+    assert cf_websocket._cf_timeout_until[("slow.example", False)] == ended

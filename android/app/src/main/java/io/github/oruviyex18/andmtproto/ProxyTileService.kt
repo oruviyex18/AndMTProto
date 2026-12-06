@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
@@ -30,7 +31,15 @@ class ProxyTileService : TileService() {
     }
 
     override fun onClick() {
-        if (ProxyCore.state.value.running) {
+        val now = SystemClock.elapsedRealtime()
+        val start = nextStart(ProxyCore.state.value.running, asked, askedAt, now)
+        asked = start
+        askedAt = now
+        qsTile?.let {
+            it.state = if (start) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            it.updateTile()
+        }
+        if (!start) {
             ProxyService.stop(this)
             return
         }
@@ -61,15 +70,38 @@ class ProxyTileService : TileService() {
 
     private fun update(status: ProxyStatus) {
         val tile = qsTile ?: return
-        tile.state = if (status.running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        // While a tap's wish is pending, the tile keeps showing it rather than the old state.
+        val shown = shownRunning(status.running, asked, askedAt, SystemClock.elapsedRealtime())
+        tile.state = if (shown) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
             val settings = SettingsStore(this).load()
-            tile.subtitle = if (status.running) "${settings.host}:${settings.port}" else null
+            tile.subtitle = if (shown) "${settings.host}:${settings.port}" else null
         }
         tile.updateTile()
     }
 
-    private companion object {
-        const val TAG = "ProxyTileService"
+    companion object {
+        private const val TAG = "ProxyTileService"
+        private const val PENDING_MS = 5_000L
+
+        // What the last tap asked for, and when; kept here because the system may
+        // create a new tile service between taps.
+        private var asked: Boolean? = null
+        private var askedAt = Long.MIN_VALUE / 2
+
+        /**
+         * Whether a tap starts the proxy (else it stops it). A tap toggles what the
+         * last tap asked for while the state hasn't caught up with it yet (for up to
+         * [PENDING_MS]): a quick second tap after "stop" starts the proxy again
+         * instead of stopping it twice.
+         */
+        internal fun nextStart(running: Boolean, asked: Boolean?, askedAt: Long, now: Long): Boolean =
+            !shownRunning(running, asked, askedAt, now)
+
+        /** The state the tile shows: the last tap's wish while pending, else [running]. */
+        internal fun shownRunning(running: Boolean, asked: Boolean?, askedAt: Long, now: Long): Boolean {
+            val pending = asked != null && asked != running && now - askedAt < PENDING_MS
+            return if (pending) asked!! else running
+        }
     }
 }

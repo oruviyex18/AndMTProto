@@ -148,6 +148,9 @@ class ProxyService : Service() {
             return START_NOT_STICKY
         }
         ProxyWatch.setWanted(this, true)
+        // Running in this boot: a BOOT_COMPLETED that comes later (HyperOS delivers it
+        // again after a force-stop) mustn't start a proxy the user has since stopped.
+        BootReceiver.markBootHandled(this)
         getSystemService(NotificationManager::class.java).cancel(ProxyWatch.NOTIFICATION_ID)
         val restart = intent?.action == ACTION_RESTART
         // A start or a restart by the user (e.g. new settings) checks the CF connection again.

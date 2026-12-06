@@ -1,6 +1,7 @@
 """Tests for the screen-off WebSocket pool and on-demand WebSockets
 (android/app/src/main/python/ws_pool_control.py)."""
 import asyncio
+import contextvars
 import json
 import os
 import sys
@@ -268,16 +269,17 @@ def test_late_failure_doesnt_back_off_a_route_that_worked_meanwhile(monkeypatch)
     ws_pool = _fresh_routes(monkeypatch)
     monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_TRY_S", 0.05)
     opened = _PooledWs()
-    slow_task = []
+    is_slow = contextvars.ContextVar("is_slow", default=False)
 
     async def open_ws(target_ip, domain, path, fronted):
-        if asyncio.current_task() in slow_task:  # every try of the slow connection hangs
+        if is_slow.get():  # every try of the slow connection hangs
             await asyncio.sleep(3600)
         return opened
 
     async def scenario():
-        slow = asyncio.ensure_future(ws_pool.get(2, False))
-        slow_task.append(slow)
+        slow_context = contextvars.copy_context()
+        slow_context.run(is_slow.set, True)  # its tries run in tasks that copy it
+        slow = asyncio.get_running_loop().create_task(ws_pool.get(2, False), context=slow_context)
         await asyncio.sleep(0.01)
         fast = await ws_pool.get(2, False)
         return fast, await slow
@@ -563,3 +565,172 @@ def test_pool_change_tasks_are_kept_until_done(monkeypatch):
     finally:
         monkeypatch.setattr(android_entry, "_async_stop", None)
         _unpause_pool_after_test()
+
+
+def test_a_slow_direct_websocket_gives_way_to_the_fallback(monkeypatch):
+    """With a fallback to go to, a connection waits HEAD_START_S for its on-demand
+    WebSocket; the try goes on, and what opens later joins the pool."""
+    from collections import deque
+    ws_pool = _fresh_routes(monkeypatch, paused=False, pool_size=2)
+    monkeypatch.setattr(ws_pool_control, "HEAD_START_S", 0.05)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_FIRST_TRY_S", 1.0)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_TRY_S", 1.0)
+    monkeypatch.setattr(android_entry.proxy_config, "fallback_cfproxy", True)
+    monkeypatch.setattr(ws_pool, "_idle", {(2, False, False): deque()})
+    ws_pool_control._route_ok_at[(2, False, False)] = time.monotonic()
+    opened = _PooledWs()
+
+    async def open_ws(target_ip, domain, path, fronted):
+        await asyncio.sleep(0.2)
+        return opened
+
+    async def scenario():
+        started = time.monotonic()
+        ws = await ws_pool_control._on_demand_head_start(2, False, False)
+        waited = time.monotonic() - started
+        await asyncio.sleep(0.4)
+        return ws, waited
+    monkeypatch.setattr(ws_pool_control, "_open_ws", open_ws)
+    ws, waited = asyncio.run(scenario())
+    assert ws is None and waited < 0.15
+    assert [item[0] for item in ws_pool._idle[(2, False, False)]] == [opened]
+    assert not opened.closed
+
+
+def test_a_late_websocket_waits_for_the_next_connection_while_paused(monkeypatch):
+    """Paused, a WebSocket that opened late is held, and the next connection gets
+    it at once instead of opening another one."""
+    ws_pool = _fresh_routes(monkeypatch, paused=True)
+    monkeypatch.setattr(ws_pool_control, "HEAD_START_S", 0.05)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_FIRST_TRY_S", 1.0)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_TRY_S", 1.0)
+    monkeypatch.setattr(android_entry.proxy_config, "fallback_cfproxy", True)
+    opened = _PooledWs()
+
+    async def open_ws(target_ip, domain, path, fronted):
+        await asyncio.sleep(0.2)
+        return opened
+
+    async def scenario():
+        ws = await ws_pool.get(2, False)
+        await asyncio.sleep(0.4)
+        return ws
+    monkeypatch.setattr(ws_pool_control, "_open_ws", open_ws)
+    monkeypatch.setattr(ws_pool_control, "_held", {})
+    monkeypatch.setattr(ws_pool, "_is_stale", lambda ws, created, now: ws.closed)
+
+    async def next_connection():
+        assert await scenario() is None
+        started = time.monotonic()
+        ws = await ws_pool.get(2, False)
+        return ws, time.monotonic() - started
+    ws, waited = asyncio.run(next_connection())
+    assert ws is opened and not opened.closed and waited < 0.05
+
+
+def test_without_a_fallback_the_direct_websocket_gets_its_whole_time(monkeypatch):
+    ws_pool = _fresh_routes(monkeypatch, paused=True)
+    monkeypatch.setattr(ws_pool_control, "HEAD_START_S", 0.05)
+    monkeypatch.setattr(ws_pool_control, "_ON_DEMAND_FIRST_TRY_S", 1.0)
+    monkeypatch.setattr(android_entry.proxy_config, "fallback_cfproxy", False)
+    monkeypatch.setattr(android_entry.proxy_config, "cfproxy_worker_domains", [])
+    opened = _PooledWs()
+
+    async def open_ws(target_ip, domain, path, fronted):
+        await asyncio.sleep(0.2)
+        return opened
+    monkeypatch.setattr(ws_pool_control, "_open_ws", open_ws)
+    assert asyncio.run(ws_pool.get(2, False)) is opened
+
+
+def test_reset_drops_idle_connections_at_once():
+    """At a core stop the pools' idle TLS connections are aborted, not closed
+    with a goodbye the stopping event loop never finishes ("unclosed socket")."""
+    from collections import deque
+    from proxy.pool import cf_worker_pool, ws_pool
+
+    class _Transport:
+        aborted = False
+
+        def abort(self):
+            self.aborted = True
+
+    class _Writer:
+        def __init__(self):
+            self.transport = _Transport()
+
+        def close(self):
+            pass
+
+    class _Ws:
+        def __init__(self):
+            self.writer = _Writer()
+
+    direct, worker = _Ws(), _Ws()
+
+    async def scenario():
+        ws_pool._idle[(2, False, False)] = deque([(direct, time.monotonic())])
+        cf_worker_pool._idle[2] = deque([(worker, time.monotonic(), "w.example")])
+        ws_pool.reset()
+        cf_worker_pool.reset()
+    asyncio.run(scenario())
+    assert direct.writer.transport.aborted and worker.writer.transport.aborted
+
+
+def test_reset_skips_tries_of_an_earlier_loop_and_drops_held_websockets(monkeypatch):
+    """A late try left from an earlier core's loop isn't cancelled (that loop is
+    closed); held WebSockets are dropped."""
+    from proxy.pool import ws_pool
+    old_loop = asyncio.new_event_loop()
+    old_task = old_loop.create_task(asyncio.sleep(3600))
+    old_loop.close()
+
+    class _Transport:
+        aborted = False
+
+        def abort(self):
+            self.aborted = True
+
+    class _Writer:
+        transport = _Transport()
+
+    class _Ws:
+        writer = _Writer()
+
+    held = _Ws()
+    monkeypatch.setattr(ws_pool_control, "_late_tries", {old_task})
+    monkeypatch.setattr(ws_pool_control, "_held", {(2, False, False): __import__("collections").deque([(held, 0.0)])})
+
+    async def scenario():
+        ws_pool.reset()
+    asyncio.run(scenario())
+    assert ws_pool_control._late_tries == set()
+    assert ws_pool_control._held == {} and held.writer.transport.aborted
+
+
+def test_held_websockets_close_after_the_pools_lifetime_and_on_resume(monkeypatch):
+    """A held WebSocket no connection takes closes after WS_POOL_MAX_AGE; when
+    the pool resumes, the held ones close at once."""
+    ws_pool = _fresh_routes(monkeypatch, paused=True)
+    monkeypatch.setattr(ws_pool_control, "_held", {})
+    monkeypatch.setattr(ws_pool, "WS_POOL_MAX_AGE", 0.05)
+    key = (2, False, False)
+
+    async def keep(ws):
+        task = asyncio.get_running_loop().create_future()
+        task.set_result(ws)
+        ws_pool_control._keep_late_ws(task, key)
+
+    async def scenario():
+        expiring, staying = _PooledWs(), _PooledWs()
+        await keep(expiring)
+        await asyncio.sleep(0.1)  # its lifetime passes
+        assert expiring.closed and not ws_pool_control._held[key]
+        monkeypatch.setattr(ws_pool, "WS_POOL_MAX_AGE", 3600)
+        await keep(staying)
+        ws_pool_control._drop_held()  # the screen came on: nothing to wait for
+        assert ws_pool_control._held == {}
+        await asyncio.sleep(0.01)  # the close runs in the background
+        return staying
+    staying = asyncio.run(scenario())
+    assert staying.closed and ws_pool_control._held == {}

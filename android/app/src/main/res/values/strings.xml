@@ -228,4 +228,14 @@
     <string name="route_check_note">Each route is checked through DC 2 once, so the result can differ from one moment to the next. The proxy uses the direct route first and the CF ones when it fails.</string>
     <string name="route_again">Check again</string>
     <string name="route_close">Close</string>
+    <string name="section_transfer">Move settings</string>
+    <string name="settings_transfer_hint">Save the settings to a file to load them on another phone. Loaded settings fill this screen and are saved when you leave it.</string>
+    <string name="settings_export">Save to file</string>
+    <string name="settings_import">Load from file</string>
+    <string name="settings_export_warning">The file contains the proxy key and your Worker and domain addresses. Keep it to yourself: don\'t send it to chats or upload it anywhere public.</string>
+    <string name="settings_export_confirm">Choose where to save</string>
+    <string name="settings_file_saved">Settings saved to the file</string>
+    <string name="settings_file_write_failed">Couldn\'t save the file</string>
+    <string name="settings_file_loaded">Settings loaded. Check them and leave Settings to save them.</string>
+    <string name="settings_file_not_ours">This isn\'t an AndMTProto settings file</string>
 </resources>

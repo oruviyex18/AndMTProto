@@ -70,6 +70,9 @@ class BootReceiver : BroadcastReceiver() {
             val component = ComponentName(context, BootReceiver::class.java)
             val pm = context.packageManager
             if (pm.getComponentEnabledSetting(component) == state) return
+            // Turning it on in the middle of a boot mustn't start the proxy right away
+            // if HyperOS delivers BOOT_COMPLETED on the change: the next boot is the first.
+            if (enabled) markBootHandled(context)
             pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
         }
     }

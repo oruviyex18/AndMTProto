@@ -13,18 +13,23 @@ screen off (set_paused): nothing is opened ahead of time, and a new connection
 opens its WebSocket itself (_ws_on_demand, through the get() that install()
 puts on ws_pool).
 
+A connection with a fallback waits for its on-demand WebSocket only
+HEAD_START_S, and the pools drop their idle connections at a core stop
+(_install_abort_on_reset).
+
 This module reaches into pool.py's internals (_refilling, _idle,
-_refill_after, try_fronting_first, _quiet_close): review _pause_pool,
-_ws_on_demand and install() whenever upstream changes pool.py. Upstream code
+_refill_after, try_fronting_first, _quiet_close, reset): review _pause_pool,
+_ws_on_demand, _keep_late_ws and install() whenever upstream changes pool.py. Upstream code
 is untouched.
 """
 from __future__ import annotations
 
 import asyncio
+import collections
 import logging
 import time
 import weakref
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Deque, Dict, Optional, Set, Tuple
 
 from proxy.config import proxy_config
 from proxy.pool import ws_pool
@@ -50,6 +55,12 @@ _pool_paused = False
 _ON_DEMAND_FIRST_TRY_S = 6.0
 _ON_DEMAND_TRY_S = 4.0
 _ON_DEMAND_BUDGET_S = 10.0
+# How long a connection waits for its on-demand WebSocket before it goes to the
+# CF Worker or CF proxy fallback, when there is one (_on_demand_head_start). On
+# mobile data a blocked direct route made Telegram wait the whole budget first.
+# The try goes on in the background: a WebSocket that opens later joins the
+# pool for the next connection, and one that fails still counts for the back-off.
+HEAD_START_S = 1.5
 # The SNI upstream's pool fronts with (pool._connect_one).
 _FRONTING_SNI = "sprinthost.ru"
 # Per route (dc, is_media, is_test_dc), reset at each core start: when a direct
@@ -81,6 +92,11 @@ _pool_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]
     weakref.WeakKeyDictionary())
 # Pause and resume tasks: the loop keeps only weak references to tasks.
 _pool_tasks: Set["asyncio.Task[None]"] = set()
+# On-demand tries that went on after their connection went to the fallback.
+_late_tries: Set["asyncio.Task[Optional[RawWebSocket]]"] = set()
+# Per route, WebSockets such tries opened while the pool was paused, for the next
+# connections (with their opening time); the pool's idle list takes them otherwise.
+_held: Dict[Tuple[int, bool, bool], Deque[Tuple[RawWebSocket, float]]] = {}
 
 
 def reset_routes() -> None:
@@ -156,6 +172,8 @@ async def _apply_pool_state() -> None:
                 if paused:
                     await _pause_pool(pool)
                 else:
+                    if pool is ws_pool:
+                        _drop_held()
                     await pool.warmup()  # it skips keys still backing off
             except Exception as exc:  # pool internals changed upstream
                 log.warning("Cannot %s the WebSocket pool: %r",
@@ -255,6 +273,131 @@ async def _ws_on_demand(pool: Any, dc: int, is_media: bool,
     return None
 
 
+def _has_fallback(is_test_dc: bool) -> bool:
+    """The core's fallback has a CF Worker or the CF proxy to go to (bridge.do_fallback)."""
+    return not is_test_dc and bool(proxy_config.fallback_cfproxy
+                                   or proxy_config.cfproxy_worker_domains)
+
+
+async def _on_demand_head_start(dc: int, is_media: bool,
+                                is_test_dc: bool) -> Optional[RawWebSocket]:
+    """_ws_on_demand, but a connection with a fallback waits for it only
+    HEAD_START_S; the try then goes on without it (_keep_late_ws). A WebSocket
+    such a try opened earlier comes first."""
+    held = _take_held((dc, is_media, is_test_dc))
+    if held is not None:
+        log.info("DC%d%s WebSocket that opened late for an earlier connection "
+                 "(the core logs it as a WS pool hit)", dc, " media" if is_media else "")
+        return held
+    attempt = asyncio.ensure_future(_ws_on_demand(ws_pool, dc, is_media, is_test_dc))
+    if not _has_fallback(is_test_dc):
+        return await attempt
+    try:
+        done, _ = await asyncio.wait({attempt}, timeout=HEAD_START_S)
+    except asyncio.CancelledError:  # the client went away
+        _keep_late(attempt, (dc, is_media, is_test_dc))
+        raise
+    if done:
+        return attempt.result()
+    _keep_late(attempt, (dc, is_media, is_test_dc))
+    log.info("AndMTProto: DC%d%s direct WebSocket not open after %.1f s; using the "
+             "fallback", dc, " media" if is_media else "", HEAD_START_S)
+    return None
+
+
+def _keep_late(attempt: "asyncio.Task[Optional[RawWebSocket]]",
+               key: Tuple[int, bool, bool]) -> None:
+    _late_tries.add(attempt)
+    attempt.add_done_callback(lambda task: _keep_late_ws(task, key))
+
+
+def _keep_late_ws(task: "asyncio.Task[Optional[RawWebSocket]]",
+                  key: Tuple[int, bool, bool]) -> None:
+    """A WebSocket that opened after its connection moved on waits for the next
+    connection: in the idle pool (the core's rotation closes it after its usual
+    2 minutes), or while the pool is paused in _held, which keeps as many as the
+    pool would. On a network where direct opens slowly the next connection then
+    gets it at once instead of opening another."""
+    _late_tries.discard(task)
+    if task.cancelled() or task.exception() is not None:
+        return
+    ws = task.result()
+    if ws is None:
+        return
+    now = time.monotonic()
+    if _pool_paused:
+        held = _held.setdefault(key, collections.deque())
+        if len(held) < max(1, _pool_size):
+            held.append((ws, now))
+            # Closed after the pool's own lifetime if no connection takes it.
+            asyncio.get_running_loop().call_later(
+                ws_pool.WS_POOL_MAX_AGE, _expire_held, key, ws)
+            return
+    else:
+        bucket = ws_pool._idle.get(key)
+        if _pool_size and bucket is not None and len(bucket) < _pool_size:
+            bucket.append((ws, now))
+            return
+    _close_soon(ws)
+
+
+def _take_held(key: Tuple[int, bool, bool]) -> Optional[RawWebSocket]:
+    """The oldest held WebSocket for this route that is still usable; stale ones close."""
+    held = _held.get(key)
+    now = time.monotonic()
+    while held:
+        ws, opened = held.popleft()
+        try:
+            stale = ws_pool._is_stale(ws, opened, now)
+        except Exception:
+            stale = True
+        if not stale:
+            return ws
+        _close_soon(ws)
+    return None
+
+
+def _expire_held(key: Tuple[int, bool, bool], ws: RawWebSocket) -> None:
+    """A held WebSocket no connection took within the pool's lifetime closes."""
+    held = _held.get(key)
+    if not held:
+        return
+    for item in list(held):
+        if item[0] is ws:
+            held.remove(item)
+            _close_soon(ws)
+            return
+
+
+def _drop_held() -> None:
+    """The screen is on and the pool fills again: held WebSockets close in the
+    background (a close can wait 2 s for the other side), and the pool serves
+    the next connections."""
+    for held in _held.values():
+        for ws, _ in held:
+            _close_soon(ws)
+    _held.clear()
+
+
+def _close_soon(ws: RawWebSocket) -> None:
+    task = asyncio.ensure_future(ws_pool._quiet_close(ws))
+    _pool_tasks.add(task)
+    task.add_done_callback(_pool_tasks.discard)
+
+
+def _abort_idle(pool: Any) -> None:
+    """Drops the idle pooled connections at once. The core's reset() closes them
+    with a TLS goodbye that needs the network, so at a core stop the event loop
+    ended first and Python warned about every one ("unclosed socket" at
+    raw_websocket.py:127)."""
+    for bucket in pool._idle.values():
+        for item in bucket:
+            try:
+                item[0].writer.transport.abort()
+            except Exception:
+                pass
+
+
 def _route_worked(key: Tuple[int, bool, bool]) -> None:
     """A direct WebSocket just opened on this route (a pool hit or on demand):
     whatever failed before, the next on-demand try needn't wait."""
@@ -282,7 +425,7 @@ def install() -> None:
         if not _pool_size:
             return await upstream_get(dc, is_media, is_test_dc=is_test_dc)
         if _pool_paused:
-            return await _ws_on_demand(ws_pool, dc, is_media, is_test_dc)
+            return await _on_demand_head_start(dc, is_media, is_test_dc)
         ws = await upstream_get(dc, is_media, is_test_dc=is_test_dc)
         key = (dc, is_media, is_test_dc)
         if ws is not None:
@@ -293,8 +436,39 @@ def install() -> None:
             _route_worked(key)
             return ws
         if key in _route_ok_at:
-            return await _ws_on_demand(ws_pool, dc, is_media, is_test_dc)
+            return await _on_demand_head_start(dc, is_media, is_test_dc)
         return None
 
     ws_pool.get = get
     ws_pool._andmtproto_on_demand = True
+    _install_abort_on_reset()
+
+
+def _install_abort_on_reset() -> None:
+    """The pools' reset() (at every core stop, through close()) first drops
+    their idle connections (_abort_idle) and the on-demand tries still going."""
+    from proxy.pool import cf_worker_pool
+    for pool in (ws_pool, cf_worker_pool):
+        upstream_reset = pool.reset
+
+        def reset(pool: Any = pool, upstream_reset: Any = upstream_reset) -> None:
+            if pool is ws_pool:
+                loop = asyncio.get_running_loop()
+                for task in list(_late_tries):
+                    # Like upstream's reset(): only this loop's tasks; one left
+                    # from an earlier core's loop can't be cancelled any more.
+                    if not task.done() and task.get_loop() is loop:
+                        task.cancel()
+                    else:
+                        _late_tries.discard(task)
+                for held in _held.values():
+                    for ws, _ in held:
+                        try:
+                            ws.writer.transport.abort()
+                        except Exception:
+                            pass
+                _held.clear()
+            _abort_idle(pool)
+            upstream_reset()
+
+        pool.reset = reset
