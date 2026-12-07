@@ -5,6 +5,14 @@ MODDIR=${0%/*}
 . "$MODDIR/common.sh"
 
 echo "AndMTProto root mode"
+if service_running; then
+    echo "- service: running"
+else
+    # Killed in the middle of a boot: start it again, or the app would go on relying
+    # on the last status it wrote.
+    echo "- service: not running, starting it"
+    setsid sh "$MODDIR/service.sh" </dev/null >/dev/null 2>&1 &
+fi
 uid=$(app_uid)
 if [ -z "$uid" ]; then
     echo "- AndMTProto is not installed"

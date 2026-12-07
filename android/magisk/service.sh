@@ -6,6 +6,7 @@ MODDIR=${0%/*}
 . "$MODDIR/common.sh"
 
 mkdir -p "$RUN_DIR"
+echo $$ > "$SERVICE_PID"
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 5; done
 log "service started"
 
@@ -36,8 +37,18 @@ while true; do
         fi
     fi
     if ! rules_for "$uid"; then
-        if add_rules iptables "$uid" "$TG_V4" && add_rules ip6tables "$uid" "$TG_V6"; then
-            log "rules set for uid $uid"
+        if add_rules iptables "$uid" "$TG_V4"; then
+            # IPv6 is a bonus: the app prefers IPv4 for Cloudflare.
+            if add_rules ip6tables "$uid" "$TG_V6"; then
+                touch "$RUN_DIR/v6"
+                log "rules set for uid $uid (IPv4 and IPv6)"
+            else
+                rm -f "$RUN_DIR/v6"
+                ip6tables -t mangle -D OUTPUT -j $CHAIN 2>/dev/null
+                ip6tables -t mangle -F $CHAIN 2>/dev/null
+                ip6tables -t mangle -X $CHAIN 2>/dev/null
+                log "rules set for uid $uid (IPv4 only: IPv6 rules failed)"
+            fi
         else
             # Nothing would reach nfqws: tell the app, so it doesn't count on plain TLS.
             log "iptables rules failed for uid $uid"

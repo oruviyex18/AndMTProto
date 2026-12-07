@@ -16,6 +16,7 @@ CONF_DIR=/data/adb/andmtproto
 CONF=$CONF_DIR/strategy.conf
 RUN_DIR=/dev/andmtproto_nfqws
 PIDFILE=$RUN_DIR/nfqws.pid
+SERVICE_PID=$RUN_DIR/service.pid
 STATUS_NAME=root_module.json
 
 # Telegram's address ranges (core.telegram.org/resources/cidr.txt).
@@ -26,6 +27,14 @@ log() { echo "$(date '+%F %T') $*" >> "$RUN_DIR/log"; }
 
 app_uid() { stat -c %u "/data/data/$PKG" 2>/dev/null; }
 
+# Android's boot counter (Settings.Global.BOOT_COUNT), -1 if unknown: the app counts the
+# status as this boot's by it, which a clock set after the write can't confuse.
+boot_count() {
+    local n
+    n=$(settings get global boot_count 2>/dev/null)
+    case "$n" in ''|*[!0-9]*) echo -1 ;; *) echo "$n" ;; esac
+}
+
 # The strategy: the first line of strategy.conf that isn't empty or a comment;
 # @MODDIR@ stands for the module's folder (the fake ClientHello files).
 strategy() {
@@ -33,6 +42,10 @@ strategy() {
     line=$(grep -v '^[[:space:]]*#' "$CONF" 2>/dev/null | grep -v '^[[:space:]]*$' | head -n 1)
     [ -n "$line" ] || line=$(grep -v '^[[:space:]]*#' "$MODDIR/strategy.conf" | grep -v '^[[:space:]]*$' | head -n 1)
     echo "$line" | sed "s|@MODDIR@|$MODDIR|g"
+}
+
+service_running() {
+    [ -f "$SERVICE_PID" ] && kill -0 "$(cat "$SERVICE_PID")" 2>/dev/null
 }
 
 nfqws_running() {
@@ -72,11 +85,12 @@ del_rules() {
     done
 }
 
-# The IPv4 and IPv6 rules for this UID are in place and hooked into OUTPUT (the UID
-# changes only when the app is reinstalled).
+# The rules for this UID are in place and hooked into OUTPUT: IPv4 always, IPv6 when
+# they could be set (the UID changes only when the app is reinstalled).
 rules_for() {
-    local ipt
-    for ipt in iptables ip6tables; do
+    local ipt families=iptables
+    [ -f "$RUN_DIR/v6" ] && families="iptables ip6tables"
+    for ipt in $families; do
         $ipt -t mangle -S $CHAIN 2>/dev/null | grep -q -- "--uid-owner $1 " || return 1
         $ipt -t mangle -C OUTPUT -j $CHAIN 2>/dev/null || return 1
     done
@@ -88,9 +102,10 @@ write_status() {
     local dir="/data/data/$PKG/files" tmp
     [ -d "$dir" ] || return 0
     tmp="$dir/.$STATUS_NAME.tmp"
-    printf '{"module":"andmtproto-nfqws","version":"%s","state":"%s","strategy":"%s","updated":%s}\n' \
+    printf '{"module":"andmtproto-nfqws","version":"%s","state":"%s","strategy":"%s","updated":%s,"boot":%s}\n' \
         "$(grep '^version=' "$MODDIR/module.prop" | cut -d= -f2)" "$1" \
-        "$(strategy | sed 's/\\/\\\\/g; s/"/\\"/g; s|'"$MODDIR"'|@MODDIR@|g')" "$(date +%s)" > "$tmp" || return 0
+        "$(strategy | sed 's/\\/\\\\/g; s/"/\\"/g; s|'"$MODDIR"'|@MODDIR@|g')" "$(date +%s)" \
+        "$(boot_count)" > "$tmp" || return 0
     chown "$2:$2" "$tmp"
     chmod 600 "$tmp"
     chcon "$(ls -Zd "$dir" | awk '{print $1}')" "$tmp" 2>/dev/null
