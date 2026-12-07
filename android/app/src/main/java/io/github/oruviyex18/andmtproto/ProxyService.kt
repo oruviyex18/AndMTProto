@@ -190,7 +190,13 @@ class ProxyService : Service() {
         }
         val startOn = network ?: connectivity.activeNetwork
         val h2OffHere = current.h2 && startOn != null && h2Off.on(startOn, SystemClock.elapsedRealtime())
-        val effective = if (h2OffHere) current.copy(h2 = false) else current
+        val rootModule = RootModule.active(this)
+        // Automatic mode starts from plain TLS under the root mode module, not from the
+        // bypass that clashes with its nfqws; the check that follows saves its choice.
+        val rootTls = rootModule != null && current.cfAuto && current.cfTransport == CfTransport.BYPASS
+        val effective = current
+            .let { if (h2OffHere) it.copy(h2 = false) else it }
+            .let { if (rootTls) it.withCurrentCfTransport(CfTransport.TLS) else it }
         if (ProxyCore.start(this, effective) != null) {
             ProxyWatch.setWanted(this, false) // starting again wouldn't help
             stopSelf()  // config error; it stays in ProxyCore.state for the UI
@@ -201,6 +207,9 @@ class ProxyService : Service() {
         ProxyCore.note(deviceSummary())
         ProxyCore.note(settingsSummary(effective))
         if (h2OffHere) ProxyCore.note("H2 for media stays off on ${describeNetwork(startOn)} for now: it kept failing there")
+        rootModule?.let {
+            ProxyCore.note("Root mode module ${it.version} active (nfqws ${it.strategy}); CF over plain TLS, no own bypass")
+        }
         ProxyCore.note("Network: ${describeNetwork(coreNetwork)}")
         ProxyCore.note(networkDetails(coreNetwork))
         ProxyWatch.takeStopNote(this)?.let(ProxyCore::note)
@@ -402,8 +411,9 @@ class ProxyService : Service() {
         noteProbe(on, probe)
         // The cards and the cut-off state come from the check alone; the ways set
         // aside only change which of the working ways is used.
+        val rootMode = RootModule.active(this) != null
         val (target, cutOff, takeBack) =
-            cfCheckOutcome(probe, stalledWays.on(on, SystemClock.elapsedRealtime()), settings.cfTransport)
+            cfCheckOutcome(probe, stalledWays.on(on, SystemClock.elapsedRealtime()), settings.cfTransport, rootMode)
         ProxyCore.setCfCheck(
             ProxyCore.CfCheck(on, describeNetwork(on), System.currentTimeMillis(), target, cutOff)
         )

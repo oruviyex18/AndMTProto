@@ -52,6 +52,7 @@
 - **🚀 [Быстрый старт](#быстрый-старт)**
 - [Настройка своего Cloudflare Worker (бесплатный аналог CF-прокси; соединяется только с Telegram)](./android/docs/cf-worker-ru.md)
 - [Настройка Cloudflare-домена (CF-прокси)](./docs/RU/CfProxy.md)
+- [Режим root (модуль Magisk): TLS к CF там, где провайдер его блокирует](./android/docs/root-mode-ru.md)
 - [Тестовое окружение Telegram (тестовые DC)](./docs/RU/TestDc.md)
 - [Fake TLS + upstream в Nginx](./docs/RU/FakeTlsNginx.md)
 - [Сборка Android-приложения и синхронизация с оригиналом (англ.)](./android/README.md)

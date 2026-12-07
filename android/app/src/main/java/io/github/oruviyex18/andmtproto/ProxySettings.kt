@@ -181,6 +181,12 @@ object TlsStrategies {
 /** "Choose automatically" tries the CF connections in this order and keeps the first that works. */
 val CF_AUTO_ORDER = listOf(CfTransport.BYPASS, CfTransport.TLS, CfTransport.PLAIN)
 
+/**
+ * The order while the root mode module runs nfqws ([RootModule]): plain TLS, which
+ * nfqws gets past the DPI, then no TLS. Never the app's own bypass on top of nfqws.
+ */
+val ROOT_MODE_ORDER = listOf(CfTransport.TLS, CfTransport.PLAIN)
+
 /** What "Choose automatically" makes of a CF check; see [chooseCfTransport]. */
 data class CfChoice(val target: CfTransport?, val cutOff: Boolean)
 
@@ -189,9 +195,14 @@ data class CfChoice(val target: CfTransport?, val cutOff: Boolean)
  * where Telegram at least answers; null when none does. [CfChoice.cutOff]: Telegram
  * answers, but the network cuts every way off after a few KB. Ways in [skip]
  * passed the check before but carried nothing for Telegram (see [StalledWays]).
+ * [rootMode]: the root mode module is active, so [ROOT_MODE_ORDER] applies.
  */
-fun chooseCfTransport(probe: ProxyCore.CfProbe, skip: Set<CfTransport> = emptySet()): CfChoice {
-    val order = CF_AUTO_ORDER.filter { it !in skip }
+fun chooseCfTransport(
+    probe: ProxyCore.CfProbe,
+    skip: Set<CfTransport> = emptySet(),
+    rootMode: Boolean = false,
+): CfChoice {
+    val order = (if (rootMode) ROOT_MODE_ORDER else CF_AUTO_ORDER).filter { it !in skip }
     val full = order.firstOrNull { probe.worksFully(it) }
     val target = full ?: order.firstOrNull { probe.works(it) }
     return CfChoice(target, cutOff = full == null && target != null)

@@ -1,0 +1,6 @@
+id=andmtproto-nfqws
+name=AndMTProto root mode
+version=@VERSION@
+versionCode=@VERSION_CODE@
+author=oruviyex18
+description=Lets AndMTProto reach the Cloudflare proxy over TLS where the provider blocks it: zapret nfqws (v@ZAPRET@, MIT) reshapes only AndMTProto's own TLS connections. AndMTProto then uses plain TLS by itself.

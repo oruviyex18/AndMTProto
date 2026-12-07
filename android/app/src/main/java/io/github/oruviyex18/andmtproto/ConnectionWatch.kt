@@ -98,13 +98,20 @@ internal data class CfOutcome(val target: CfTransport?, val cutOff: Boolean, val
  * check passes it, else takes back the first set-aside way that works: a way that
  * stalled once beats one the check fails now (port 80 blocked later, say).
  */
-internal fun cfCheckOutcome(probe: ProxyCore.CfProbe, stalled: Set<CfTransport>, current: CfTransport): CfOutcome {
-    val all = chooseCfTransport(probe)
-    val rest = chooseCfTransport(probe, stalled).target
+internal fun cfCheckOutcome(
+    probe: ProxyCore.CfProbe,
+    stalled: Set<CfTransport>,
+    current: CfTransport,
+    rootMode: Boolean = false,
+): CfOutcome {
+    val all = chooseCfTransport(probe, rootMode = rootMode)
+    val rest = chooseCfTransport(probe, stalled, rootMode).target
+    // With the root mode module, the app's own bypass is never kept (it clashes with nfqws).
+    val keep = probe.works(current) && !(rootMode && current == CfTransport.BYPASS)
     return when {
         rest != null -> CfOutcome(rest, all.cutOff)
         all.target == null -> CfOutcome(null, all.cutOff)
-        probe.works(current) -> CfOutcome(current, all.cutOff)
+        keep -> CfOutcome(current, all.cutOff)
         else -> CfOutcome(all.target, all.cutOff, takeBack = true)
     }
 }

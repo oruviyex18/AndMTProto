@@ -1,0 +1,25 @@
+#!/system/bin/sh
+# The "Action" button in Magisk's module list: shows the state and restarts nfqws
+# (the service starts it again within 30 s, with the current strategy.conf).
+MODDIR=${0%/*}
+. "$MODDIR/common.sh"
+
+echo "AndMTProto root mode"
+uid=$(app_uid)
+if [ -z "$uid" ]; then
+    echo "- AndMTProto is not installed"
+elif rules_for "$uid"; then
+    echo "- rules: on for AndMTProto (uid $uid)"
+else
+    echo "- rules: not set yet"
+fi
+if nfqws_running; then
+    echo "- nfqws: running, restarting it with the current strategy"
+    stop_nfqws
+else
+    echo "- nfqws: not running"
+fi
+echo "- strategy: $(strategy | sed "s|$MODDIR|@MODDIR@|g")"
+echo "- edit $CONF to change it"
+echo "- log: $RUN_DIR/log"
+tail -n 5 "$RUN_DIR/log" 2>/dev/null

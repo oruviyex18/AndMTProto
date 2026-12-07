@@ -1,0 +1,103 @@
+# Shared by service.sh, action.sh and uninstall.sh (sourced, root, Magisk's busybox ash).
+#
+# AndMTProto root mode: zapret's nfqws reshapes the first packets of AndMTProto's own
+# TLS connections (TCP 443, its app UID only) so the provider's DPI lets TLS to the
+# Cloudflare proxy through. Telegram's own address ranges are left alone: the app's
+# direct WebSockets go there. The app sees the status file this writes into its
+# files directory and then uses plain TLS instead of its own TLS bypass (the two
+# together reshape the same ClientHello twice and break Telegram's connections).
+
+PKG=io.github.oruviyex18.andmtproto
+CHAIN=AMTP_NFQWS
+QNUM=200
+# nfqws marks the packets it sends itself with this, so they aren't queued again.
+DESYNC_MARK=0x40000000
+CONF_DIR=/data/adb/andmtproto
+CONF=$CONF_DIR/strategy.conf
+RUN_DIR=/dev/andmtproto_nfqws
+PIDFILE=$RUN_DIR/nfqws.pid
+STATUS_NAME=root_module.json
+
+# Telegram's address ranges (core.telegram.org/resources/cidr.txt).
+TG_V4="91.105.192.0/23 91.108.4.0/22 91.108.8.0/22 91.108.12.0/22 91.108.16.0/22 91.108.20.0/22 91.108.56.0/22 149.154.160.0/20 185.76.151.0/24"
+TG_V6="2001:67c:4e8::/48 2001:b28:f23c::/48 2001:b28:f23d::/48 2001:b28:f23f::/48 2a0a:f280::/32"
+
+log() { echo "$(date '+%F %T') $*" >> "$RUN_DIR/log"; }
+
+app_uid() { stat -c %u "/data/data/$PKG" 2>/dev/null; }
+
+# The strategy: the first line of strategy.conf that isn't empty or a comment;
+# @MODDIR@ stands for the module's folder (the fake ClientHello files).
+strategy() {
+    local line
+    line=$(grep -v '^[[:space:]]*#' "$CONF" 2>/dev/null | grep -v '^[[:space:]]*$' | head -n 1)
+    [ -n "$line" ] || line=$(grep -v '^[[:space:]]*#' "$MODDIR/strategy.conf" | grep -v '^[[:space:]]*$' | head -n 1)
+    echo "$line" | sed "s|@MODDIR@|$MODDIR|g"
+}
+
+nfqws_running() {
+    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+}
+
+start_nfqws() {
+    # shellcheck disable=SC2046  # the strategy is a list of options
+    "$MODDIR/bin/nfqws" --qnum=$QNUM --daemon --pidfile="$PIDFILE" $(strategy) >> "$RUN_DIR/log" 2>&1
+}
+
+stop_nfqws() {
+    nfqws_running && kill "$(cat "$PIDFILE")" 2>/dev/null
+    rm -f "$PIDFILE"
+}
+
+# add_rules <iptables|ip6tables> <uid> <ranges>
+add_rules() {
+    local ipt=$1 uid=$2 range
+    $ipt -t mangle -N $CHAIN 2>/dev/null
+    $ipt -t mangle -F $CHAIN
+    for range in $3; do
+        $ipt -t mangle -A $CHAIN -d "$range" -j RETURN
+    done
+    $ipt -t mangle -A $CHAIN -p tcp --dport 443 -m owner --uid-owner "$uid" \
+        -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:6 \
+        -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK -j NFQUEUE --queue-num $QNUM --queue-bypass
+    $ipt -t mangle -C OUTPUT -j $CHAIN 2>/dev/null || $ipt -t mangle -I OUTPUT -j $CHAIN
+}
+
+del_rules() {
+    local ipt
+    for ipt in iptables ip6tables; do
+        while $ipt -t mangle -D OUTPUT -j $CHAIN 2>/dev/null; do :; done
+        $ipt -t mangle -F $CHAIN 2>/dev/null
+        $ipt -t mangle -X $CHAIN 2>/dev/null
+    done
+}
+
+# The rule for this UID is in place (it changes only when the app is reinstalled).
+rules_for() {
+    iptables -t mangle -S $CHAIN 2>/dev/null | grep -q -- "--uid-owner $1 "
+}
+
+# write_status <state> <uid>: a small JSON file in the app's own files directory,
+# owned by the app and labelled like the directory, so the app can read it.
+write_status() {
+    local dir="/data/data/$PKG/files" tmp
+    [ -d "$dir" ] || return 0
+    tmp="$dir/.$STATUS_NAME.tmp"
+    printf '{"module":"andmtproto-nfqws","version":"%s","state":"%s","strategy":"%s","updated":%s}\n' \
+        "$(grep '^version=' "$MODDIR/module.prop" | cut -d= -f2)" "$1" \
+        "$(strategy | sed 's/\\/\\\\/g; s/"/\\"/g; s|'"$MODDIR"'|@MODDIR@|g')" "$(date +%s)" > "$tmp" || return 0
+    chown "$2:$2" "$tmp"
+    chmod 600 "$tmp"
+    chcon "$(ls -Zd "$dir" | awk '{print $1}')" "$tmp" 2>/dev/null
+    mv -f "$tmp" "$dir/$STATUS_NAME"
+}
+
+remove_status() {
+    rm -f "/data/data/$PKG/files/$STATUS_NAME" "/data/data/$PKG/files/.$STATUS_NAME.tmp"
+}
+
+stop_all() {
+    del_rules
+    stop_nfqws
+    remove_status
+}
