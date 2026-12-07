@@ -145,6 +145,11 @@ internal fun Context.diagnosticReport(): String {
         appendLine("AndMTProto report, ${at(System.currentTimeMillis())}")
         appendLine(deviceSummary())
         appendLine(settingsSummary(settings))
+        appendLine(
+            RootModule.active(this@diagnosticReport)
+                ?.let { "Root mode module ${it.version}: active, nfqws ${it.strategy}" }
+                ?: "Root mode module: not active"
+        )
         appendLine("Network: ${describeNetwork(network)}; ${networkDetails(network)}")
         appendLine(
             "Proxy: " + (if (status.running) "running${if (status.listening) "" else ", not listening yet"}, core ${status.coreVersion}" else "stopped") +

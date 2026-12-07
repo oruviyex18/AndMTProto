@@ -52,6 +52,7 @@
 - **🚀 [Quick start](#quick-start)**
 - [Setting up your own Cloudflare Worker (a free alternative to the CF proxy; connects only to Telegram)](./android/docs/cf-worker-en.md)
 - [Setting up a Cloudflare domain (CF proxy)](./docs/EN/CfProxy.md)
+- [Root mode (Magisk module): TLS to CF where the provider blocks it](./android/docs/root-mode-en.md)
 - [Telegram test environment (test DCs)](./docs/EN/TestDc.md)
 - [Fake TLS + upstream in Nginx](./docs/EN/FakeTlsNginx.md)
 - [Building the Android app and syncing with the original project](./android/README.md)
