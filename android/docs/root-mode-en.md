@@ -22,6 +22,6 @@ AndMTProto itself needs no root: don't grant it anything in Magisk → Superuser
 
 ## Settings and removal
 
-- The bypass method is in `/data/adb/andmtproto/strategy.conf` (kept across module updates). After editing it, press the module's action button in Magisk to restart nfqws.
+- By default the module uses its own tested bypass method, which module updates may improve. To use your own, copy `/data/adb/andmtproto/strategy.conf.example` to `strategy.conf` in the same folder (kept across module updates), edit it and press the module's action button in Magisk to restart nfqws. Delete `strategy.conf` to go back to the module's method.
 - The module's log: `/dev/andmtproto_nfqws/log`.
 - Disable or remove the module in Magisk → **Modules**; after a reboot AndMTProto picks its connection as usual again.

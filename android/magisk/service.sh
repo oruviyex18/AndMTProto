@@ -8,7 +8,9 @@ MODDIR=${0%/*}
 mkdir -p "$RUN_DIR"
 echo $$ > "$SERVICE_PID"
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 5; done
-log "service started"
+# It can't change until the next boot; write_status uses it.
+BOOT_COUNT=$(boot_count)
+log "service started (boot $BOOT_COUNT)"
 
 while true; do
     if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then

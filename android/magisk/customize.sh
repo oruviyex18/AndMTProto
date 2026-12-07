@@ -14,14 +14,23 @@ for f in service.sh action.sh uninstall.sh common.sh; do
     set_perm "$MODPATH/$f" 0 0 0755
 done
 
-# The user's strategy lives outside the module folder, so updates keep it.
+# The default strategy comes with the module, so updates bring a better one. A user's
+# own strategy lives in $CONF_DIR/strategy.conf, outside the module, and updates keep
+# it; the example next to it is always the current default.
 CONF_DIR=/data/adb/andmtproto
+OLD_DEFAULT=/data/adb/modules/andmtproto-nfqws/strategy.conf
 mkdir -p "$CONF_DIR"
-if [ ! -f "$CONF_DIR/strategy.conf" ]; then
-    cp "$MODPATH/strategy.conf" "$CONF_DIR/strategy.conf"
-    ui_print "- Strategy: $CONF_DIR/strategy.conf (the tested default)"
+if [ -f "$CONF_DIR/strategy.conf" ] && [ -f "$OLD_DEFAULT" ] \
+    && cmp -s "$CONF_DIR/strategy.conf" "$OLD_DEFAULT"; then
+    # An unedited copy of the old default (the first module version made one).
+    rm -f "$CONF_DIR/strategy.conf"
+fi
+cp "$MODPATH/strategy.conf" "$CONF_DIR/strategy.conf.example"
+if [ -f "$CONF_DIR/strategy.conf" ]; then
+    ui_print "- Using your strategy in $CONF_DIR/strategy.conf"
 else
-    ui_print "- Keeping your strategy in $CONF_DIR/strategy.conf"
+    ui_print "- Using the tested default strategy"
+    ui_print "  (to change it: copy strategy.conf.example to strategy.conf in $CONF_DIR)"
 fi
 set_perm_recursive "$CONF_DIR" 0 0 0700 0600
 

@@ -28,6 +28,10 @@ else
     echo "- nfqws: not running"
 fi
 echo "- strategy: $(strategy | sed "s|$MODDIR|@MODDIR@|g")"
-echo "- edit $CONF to change it"
+if [ -f "$CONF" ]; then
+    echo "- your strategy: $CONF (delete it for the module's default)"
+else
+    echo "- the module's default; to change it, copy $CONF.example to $CONF"
+fi
 echo "- log: $RUN_DIR/log"
 tail -n 5 "$RUN_DIR/log" 2>/dev/null

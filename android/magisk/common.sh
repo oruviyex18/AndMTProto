@@ -105,7 +105,7 @@ write_status() {
     printf '{"module":"andmtproto-nfqws","version":"%s","state":"%s","strategy":"%s","updated":%s,"boot":%s}\n' \
         "$(grep '^version=' "$MODDIR/module.prop" | cut -d= -f2)" "$1" \
         "$(strategy | sed 's/\\/\\\\/g; s/"/\\"/g; s|'"$MODDIR"'|@MODDIR@|g')" "$(date +%s)" \
-        "$(boot_count)" > "$tmp" || return 0
+        "${BOOT_COUNT:-$(boot_count)}" > "$tmp" || return 0
     chown "$2:$2" "$tmp"
     chmod 600 "$tmp"
     chcon "$(ls -Zd "$dir" | awk '{print $1}')" "$tmp" 2>/dev/null
