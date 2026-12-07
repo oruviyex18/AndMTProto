@@ -42,19 +42,21 @@ class RootModeTest {
             """"strategy":"--dpi-desync=multisplit","updated":$updated}"""
 
     @Test
-    fun aFreshRunningStatusMeansActive() {
+    fun aRunningStatusFromThisBootMeansActive() {
+        // Written after the phone started (boot at 900): active however old it is, since
+        // parse() doesn't look at the time now (deep sleep pauses the service's loop).
         assertEquals(
             RootModule.Status("1.12.0-android.8", "--dpi-desync=multisplit"),
-            RootModule.parse(status(), nowS = 1_030),
+            RootModule.parse(status(updated = 1_000), bootS = 900),
         )
     }
 
     @Test
-    fun aStaleFailedOrForeignStatusDoesNot() {
-        assertNull("the service stopped writing", RootModule.parse(status(), nowS = 1_200))
-        assertNull("nfqws failed", RootModule.parse(status(state = "failed"), nowS = 1_000))
-        assertNull("another module", RootModule.parse(status(module = "other"), nowS = 1_000))
-        assertNull("not JSON", RootModule.parse("x", nowS = 1_000))
-        assertNull("a clock far behind", RootModule.parse(status(updated = 5_000), nowS = 1_000))
+    fun aStatusFromBeforeThisBootFailedOrForeignDoesNot() {
+        assertNull("written before the last boot", RootModule.parse(status(updated = 1_000), bootS = 5_000))
+        assertNull("nfqws failed", RootModule.parse(status(state = "failed"), bootS = 900))
+        assertNull("another module", RootModule.parse(status(module = "other"), bootS = 900))
+        assertNull("not JSON", RootModule.parse("x", bootS = 900))
+        assertNull("no time", RootModule.parse(status(updated = 0), bootS = 0))
     }
 }
