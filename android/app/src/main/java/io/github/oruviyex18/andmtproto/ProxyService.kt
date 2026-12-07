@@ -191,12 +191,16 @@ class ProxyService : Service() {
         val startOn = network ?: connectivity.activeNetwork
         val h2OffHere = current.h2 && startOn != null && h2Off.on(startOn, SystemClock.elapsedRealtime())
         val rootModule = RootModule.active(this)
-        // Automatic mode starts from plain TLS under the root mode module, not from the
-        // bypass that clashes with its nfqws; the check that follows saves its choice.
-        val rootTls = rootModule != null && current.cfAuto && current.cfTransport == CfTransport.BYPASS
-        val effective = current
-            .let { if (h2OffHere) it.copy(h2 = false) else it }
-            .let { if (rootTls) it.withCurrentCfTransport(CfTransport.TLS) else it }
+        var base = current
+        if (rootModule != null && current.cfAuto && current.cfTransport == CfTransport.BYPASS) {
+            // Automatic mode starts from plain TLS under the root mode module, not from
+            // the bypass that clashes with its nfqws. Saved now, so the check that
+            // follows finds it current and doesn't restart the core for it.
+            base = current.withCurrentCfTransport(CfTransport.TLS)
+            settings = base
+            SettingsStore(this).save(base)
+        }
+        val effective = if (h2OffHere) base.copy(h2 = false) else base
         if (ProxyCore.start(this, effective) != null) {
             ProxyWatch.setWanted(this, false) // starting again wouldn't help
             stopSelf()  // config error; it stays in ProxyCore.state for the UI
@@ -208,7 +212,13 @@ class ProxyService : Service() {
         ProxyCore.note(settingsSummary(effective))
         if (h2OffHere) ProxyCore.note("H2 for media stays off on ${describeNetwork(startOn)} for now: it kept failing there")
         rootModule?.let {
-            ProxyCore.note("Root mode module ${it.version} active (nfqws ${it.strategy}); CF over plain TLS, no own bypass")
+            ProxyCore.note("Root mode module ${it.version} active (nfqws ${it.strategy}); CF over plain TLS where it gets through, never the app's own bypass")
+            if (base.cfproxy && !base.cfAuto && base.cfTransport == CfTransport.BYPASS) {
+                ProxyCore.note(
+                    "TLS with the bypass was chosen by hand: with the root mode module both reshape the same " +
+                        "packets and Telegram's CF connections may stall; plain TLS or \"Choose automatically\" avoids that"
+                )
+            }
         }
         ProxyCore.note("Network: ${describeNetwork(coreNetwork)}")
         ProxyCore.note(networkDetails(coreNetwork))
@@ -220,7 +230,27 @@ class ProxyService : Service() {
         val stalls = StallDetector()
         val cfFailures = CfFailureDetector()
         val h2Trouble = H2TroubleDetector()
+        var rootActive = rootModule != null
+        var rootCheckedAt = SystemClock.elapsedRealtime()
         while (true) {
+            val (rootNow, readAt) = watchRootModule(rootActive, rootCheckedAt)
+            rootCheckedAt = readAt
+            if (rootNow != rootActive) {
+                // The module started after the proxy (both wait for the end of boot) or
+                // stopped: the way to the CF proxy has to be chosen again.
+                rootActive = rootNow
+                if (settings.cfproxy && settings.cfAuto) {
+                    ProxyCore.note(
+                        if (rootActive) "Root mode module started; choosing the CF connection again"
+                        else "Root mode module stopped; choosing the CF connection again"
+                    )
+                    freshPickNext = true
+                    checkAfterRestart = true
+                    startCheckedOn = null
+                    restartSession()
+                    return
+                }
+            }
             val status = ProxyCore.poll()
             if (!status.running) {
                 val free = firstRunFreePort(status)
@@ -261,6 +291,16 @@ class ProxyService : Service() {
             }
             delay(POLL_MS)
         }
+    }
+
+    /**
+     * Whether the root mode module is active, read at most every [ROOT_CHECK_MS]
+     * (the module writes its status every 30 s); returns it with the time of reading.
+     */
+    private fun watchRootModule(was: Boolean, checkedAt: Long): Pair<Boolean, Long> {
+        val now = SystemClock.elapsedRealtime()
+        if (now - checkedAt < ROOT_CHECK_MS) return was to checkedAt
+        return (RootModule.active(this) != null) to now
     }
 
     /**
@@ -575,6 +615,7 @@ class ProxyService : Service() {
         private const val TAG = "ProxyService"
         private const val NOTIFICATION_ID = 1
         private const val POLL_MS = 2_000L
+        private const val ROOT_CHECK_MS = 10_000L
         private const val STARTUP_POLL_MS = 500L
         private const val NETWORK_BACK_SETTLE_MS = 3_000L
         private const val NETWORK_SWITCH_SETTLE_MS = 15_000L

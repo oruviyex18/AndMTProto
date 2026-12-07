@@ -2,7 +2,10 @@
 SKIPUNZIP=0
 
 [ "$ARCH" = "arm64" ] || abort "! AndMTProto root mode needs a 64-bit ARM phone (this one is $ARCH)"
+# NFQUEUE built in shows in the targets list; as a kernel module it shows there only
+# once loaded, so the kernel config counts too.
 grep -q NFQUEUE /proc/net/ip_tables_targets 2>/dev/null \
+    || zcat /proc/config.gz 2>/dev/null | grep -Eq '^CONFIG_NETFILTER_XT_TARGET_NFQUEUE=(y|m)' \
     || abort "! This phone's kernel has no NFQUEUE support; nfqws can't work here"
 
 ui_print "- AndMTProto root mode: zapret nfqws for AndMTProto's own TLS"

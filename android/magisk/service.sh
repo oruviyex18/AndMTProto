@@ -36,9 +36,16 @@ while true; do
         fi
     fi
     if ! rules_for "$uid"; then
-        add_rules iptables "$uid" "$TG_V4"
-        add_rules ip6tables "$uid" "$TG_V6"
-        log "rules set for uid $uid"
+        if add_rules iptables "$uid" "$TG_V4" && add_rules ip6tables "$uid" "$TG_V6"; then
+            log "rules set for uid $uid"
+        else
+            # Nothing would reach nfqws: tell the app, so it doesn't count on plain TLS.
+            log "iptables rules failed for uid $uid"
+            del_rules
+            write_status failed "$uid"
+            sleep 30
+            continue
+        fi
     fi
     write_status running "$uid"
     sleep 30

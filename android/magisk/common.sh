@@ -49,17 +49,17 @@ stop_nfqws() {
     rm -f "$PIDFILE"
 }
 
-# add_rules <iptables|ip6tables> <uid> <ranges>
+# add_rules <iptables|ip6tables> <uid> <ranges>; fails if any rule can't be added.
 add_rules() {
     local ipt=$1 uid=$2 range
     $ipt -t mangle -N $CHAIN 2>/dev/null
-    $ipt -t mangle -F $CHAIN
+    $ipt -t mangle -F $CHAIN || return 1
     for range in $3; do
-        $ipt -t mangle -A $CHAIN -d "$range" -j RETURN
+        $ipt -t mangle -A $CHAIN -d "$range" -j RETURN || return 1
     done
     $ipt -t mangle -A $CHAIN -p tcp --dport 443 -m owner --uid-owner "$uid" \
         -m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes 1:6 \
-        -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK -j NFQUEUE --queue-num $QNUM --queue-bypass
+        -m mark ! --mark $DESYNC_MARK/$DESYNC_MARK -j NFQUEUE --queue-num $QNUM --queue-bypass || return 1
     $ipt -t mangle -C OUTPUT -j $CHAIN 2>/dev/null || $ipt -t mangle -I OUTPUT -j $CHAIN
 }
 
@@ -72,9 +72,14 @@ del_rules() {
     done
 }
 
-# The rule for this UID is in place (it changes only when the app is reinstalled).
+# The IPv4 and IPv6 rules for this UID are in place and hooked into OUTPUT (the UID
+# changes only when the app is reinstalled).
 rules_for() {
-    iptables -t mangle -S $CHAIN 2>/dev/null | grep -q -- "--uid-owner $1 "
+    local ipt
+    for ipt in iptables ip6tables; do
+        $ipt -t mangle -S $CHAIN 2>/dev/null | grep -q -- "--uid-owner $1 " || return 1
+        $ipt -t mangle -C OUTPUT -j $CHAIN 2>/dev/null || return 1
+    done
 }
 
 # write_status <state> <uid>: a small JSON file in the app's own files directory,
