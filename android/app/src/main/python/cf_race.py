@@ -71,14 +71,16 @@ class _Record:
 
 # Per (domain, TLS): a domain can work in one mode and not the other.
 _records: Dict[Tuple[str, bool], _Record] = {}
-# 429s in a row per domain, for the doubling pause.
+# 429s in a row per domain, for the doubling pause, and when its 429 pause ends.
 _rate_limited: Dict[str, int] = {}
+_rate_paused_until: Dict[str, float] = {}
 
 
 def reset() -> None:
     """From nothing at each core start (a new network ranks differently)."""
     _records.clear()
     _rate_limited.clear()
+    _rate_paused_until.clear()
 
 
 def record_ok(name: str, tls: bool, ms: float) -> None:
@@ -161,9 +163,10 @@ def _paused_until(name: str, now: float) -> float:
 
 def _rate_limit(name: str, exc: BaseException, now: float, alone: bool) -> float:
     """Pauses a domain that answered 429 in both modes; returns the pause. A 429
-    while it already sits out (tries that ran side by side) doesn't make the next
-    pause longer. [alone]: no other domain is there to take over."""
-    already = _paused_until(name, now)
+    while an earlier 429 pause runs (tries that ran side by side) doesn't make the
+    next pause longer; a timeout pause of one mode doesn't stand in for it.
+    [alone]: no other domain is there to take over."""
+    already = _rate_paused_until.get(name, 0.0)
     if already > now:
         return already - now
     count = _rate_limited.get(name, 0) + 1
@@ -175,6 +178,7 @@ def _rate_limit(name: str, exc: BaseException, now: float, alone: bool) -> float
         pause = min(RATE_LIMIT_FIRST_S * 2 ** (count - 1), RATE_LIMIT_MAX_S)
     if alone:
         pause = min(pause, RATE_LIMIT_ALONE_S)
+    _rate_paused_until[name] = now + pause
     until = cf_websocket._cf_timeout_until
     for tls in (True, False):
         current = until.get((name, tls))
@@ -251,6 +255,7 @@ async def connect(candidates: Iterable[Tuple[str, str]], *, label: str,
                         winner = (task.result(), name)
                         record_ok(name, tls, (loop.time() - at) * 1000)
                         _rate_limited.pop(name, None)
+                        _rate_paused_until.pop(name, None)
                         until.pop((name, tls), None)
                         stats = cf_websocket._cf_connection_stats
                         if tls:
