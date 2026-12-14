@@ -34,6 +34,22 @@ MAX_AGE_DAYS = 60
 _path: Optional[str] = None
 _built_in: List[str] = list(config.CFPROXY_DEFAULT_DOMAINS)
 _upstream_fetch: Any = None
+# The last fetch was answered with the saved list (see _FromSavedList).
+_answered_from_saved = False
+
+_FROM_GITHUB = "CF proxy domain pool updated from GitHub (%d domains)"
+
+
+class _FromSavedList(logging.Filter):
+    """The core logs "updated from GitHub" for whatever list the fetch gives it;
+    after the saved list stood in for a failed fetch, that line says so instead."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        global _answered_from_saved
+        if _answered_from_saved and record.msg == _FROM_GITHUB:
+            _answered_from_saved = False
+            record.msg = "CF proxy domain pool set from the saved list (%d domains)"
+        return True
 
 
 def _valid(domains: Any) -> List[str]:
@@ -81,6 +97,8 @@ def save(domains: List[str], now: Optional[float] = None) -> None:
 def _fetch() -> List[str]:
     """config._fetch_cfproxy_domain_list: saves a good list; answers a failed
     fetch with the saved one."""
+    global _answered_from_saved
+    _answered_from_saved = False
     fetched = _upstream_fetch()
     pool = _valid(fetched)
     if pool:
@@ -88,6 +106,7 @@ def _fetch() -> List[str]:
         return fetched
     saved = load()
     if saved:
+        _answered_from_saved = True
         log.info("AndMTProto: using the CF proxy domain list saved %s (%d domains)",
                  time.strftime("%Y-%m-%d %H:%M", time.localtime(saved["saved"])),
                  len(saved["domains"]))
@@ -115,4 +134,5 @@ def install() -> None:
         return
     _upstream_fetch = config._fetch_cfproxy_domain_list
     config._fetch_cfproxy_domain_list = _fetch
+    log.addFilter(_FromSavedList())
     config._andmtproto_domain_cache = True

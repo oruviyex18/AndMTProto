@@ -57,6 +57,9 @@ _EWMA = 0.3
 RATE_LIMIT_FIRST_S = 60.0
 RATE_LIMIT_MAX_S = 900.0
 RATE_LIMIT_MAX_RETRY_S = 3600.0
+# With no other domain to go to (a user's own single CF domain), a long pause would
+# cut the CF route off: it then sits out only this long.
+RATE_LIMIT_ALONE_S = 5.0
 
 
 @dataclass
@@ -147,8 +150,22 @@ def _retry_after_s(exc: BaseException) -> Optional[float]:
     return max(0.0, when.timestamp() - time.time())
 
 
-def _rate_limit(name: str, exc: BaseException, now: float) -> float:
-    """Pauses a domain that answered 429 in both modes; returns the pause."""
+def _paused_until(name: str, now: float) -> float:
+    """When a pause of this domain in either mode ends (now if none runs; a try in
+    progress, marked inf, doesn't count)."""
+    ends = [at for tls in (True, False)
+            if (at := cf_websocket._cf_timeout_until.get((name, tls))) is not None
+            and at != math.inf and at > now]
+    return max(ends, default=now)
+
+
+def _rate_limit(name: str, exc: BaseException, now: float, alone: bool) -> float:
+    """Pauses a domain that answered 429 in both modes; returns the pause. A 429
+    while it already sits out (tries that ran side by side) doesn't make the next
+    pause longer. [alone]: no other domain is there to take over."""
+    already = _paused_until(name, now)
+    if already > now:
+        return already - now
     count = _rate_limited.get(name, 0) + 1
     _rate_limited[name] = count
     asked = _retry_after_s(exc)
@@ -156,6 +173,8 @@ def _rate_limit(name: str, exc: BaseException, now: float) -> float:
         pause = min(max(asked, 1.0), RATE_LIMIT_MAX_RETRY_S)
     else:
         pause = min(RATE_LIMIT_FIRST_S * 2 ** (count - 1), RATE_LIMIT_MAX_S)
+    if alone:
+        pause = min(pause, RATE_LIMIT_ALONE_S)
     until = cf_websocket._cf_timeout_until
     for tls in (True, False):
         current = until.get((name, tls))
@@ -249,7 +268,9 @@ async def connect(candidates: Iterable[Tuple[str, str]], *, label: str,
                     log.warning('[%s] CF WebSocket timed out (host=%s tls=%s); retry in %.0fs',
                                 label, host, tls, cf_websocket.CF_TIMEOUT_COOLDOWN)
                 elif isinstance(exc, WsHandshakeError) and exc.status_code == 429:
-                    pause = _rate_limit(name, exc, now)
+                    alone = not any(other != name and _paused_until(other, now) <= now
+                                    for other, _, _ in plan)
+                    pause = _rate_limit(name, exc, now, alone)
                     log.warning('[%s] CF WebSocket got HTTP 429 (host=%s); domain sits out %.0fs',
                                 label, host, pause)
                 else:

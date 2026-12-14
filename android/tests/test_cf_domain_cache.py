@@ -56,3 +56,18 @@ def test_an_old_or_broken_file_is_ignored(tmp_path, monkeypatch):
     (tmp_path / cf_domain_cache.FILE_NAME).write_text(
         json.dumps({"domains": ["bad domain", 5], "saved": time.time()}), encoding="utf-8")
     assert cf_domain_cache.load() is None
+
+
+def test_the_cores_line_says_where_a_saved_list_came_from(tmp_path, monkeypatch, caplog):
+    import logging
+    cf_domain_cache.configure(str(tmp_path))
+    cf_domain_cache.save(GOOD)
+    _fetching(monkeypatch, [])
+    log = logging.getLogger("tg-mtproto-proxy")
+    with caplog.at_level(logging.INFO, logger="tg-mtproto-proxy"):
+        cf_domain_cache._fetch()
+        log.info(cf_domain_cache._FROM_GITHUB, 4)
+        log.info(cf_domain_cache._FROM_GITHUB, 4)  # a later real fetch keeps its words
+    lines = [r.getMessage() for r in caplog.records if "domain pool" in r.getMessage()]
+    assert lines == ["CF proxy domain pool set from the saved list (4 domains)",
+                     "CF proxy domain pool updated from GitHub (4 domains)"]
