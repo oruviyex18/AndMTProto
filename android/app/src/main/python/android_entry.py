@@ -49,6 +49,7 @@ from proxy.tg_ws_proxy import _run
 from proxy.utils import DomainCensorFilter, get_link_host
 
 import cf_dns
+import cf_domain_cache
 import cf_outcomes
 import cf_race
 import h2_rotate
@@ -62,6 +63,10 @@ cf_race.install()
 
 # Counts the core's CF attempts for the CF recheck and the app's reasons line.
 cf_outcomes.install()
+
+# The CF proxy domain list last fetched from GitHub is kept for when GitHub is
+# unreachable (often on mobile data).
+cf_domain_cache.install()
 
 # ws_pool.get() opens WebSockets on demand when the pool has none to give.
 ws_pool_control.install()
@@ -562,6 +567,8 @@ def start(cfg_json: str, log_dir: str) -> Optional[str]:
             return None
         cfg = _merged(cfg_json)
         _setup_logging(log_dir, cfg)
+        # log_dir is <files>/logs; the domain list lives next to it, not with the logs.
+        cf_domain_cache.configure(os.path.dirname(os.path.abspath(log_dir)))
         try:
             _apply_config(cfg)
         except ConfigError as exc:

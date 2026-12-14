@@ -211,3 +211,84 @@ def test_a_pause_that_ended_is_retried_by_one_connection_at_a_time(fake_connect)
     assert first[1] == "b.example" and second[1] == "b.example"
     assert [host for host, _, _ in tries].count("kws2.slow.example") == 1
     assert cf_websocket._cf_timeout_until[("slow.example", False)] == ended
+
+
+def test_a_domain_that_answers_429_sits_out_in_both_modes(fake_connect, monkeypatch):
+    """HTTP 429: the domain pauses for its Retry-After, else 60 s doubling."""
+    from proxy.raw_websocket import WsHandshakeError
+    plan, tries, _ = fake_connect
+    calls = {"n": 0}
+
+    async def connect(host, domain, *, path, secure, timeout):
+        tries.append((host, secure, timeout))
+        name = host.split(".", 1)[1]
+        if name == "busy.example":
+            calls["n"] += 1
+            raise WsHandshakeError(429, "HTTP/1.1 429 Too Many Requests",
+                                   {"retry-after": "120"} if calls["n"] == 1 else {})
+        if name == "slow.example":
+            await asyncio.sleep(0.3)  # still opening when busy.example answers
+        ws = _Ws(host)
+        return ws
+    monkeypatch.setattr(raw_websocket.RawWebSocket, "connect", staticmethod(connect))
+    before = time.monotonic()
+    assert _connect(["busy.example", "ok.example"])[1] == "ok.example"
+    until = cf_websocket._cf_timeout_until
+    for tls in (True, False):
+        assert 115 <= until[("busy.example", tls)] - before <= 125  # Retry-After: 120
+    # While it sits out, it isn't tried at all.
+    tries.clear()
+    assert _connect(["busy.example", "ok.example"])[1] == "ok.example"
+    assert [h for h, _, _ in tries] == ["kws2.ok.example"]
+    # A second 429 in a row without Retry-After, once the first pause is over: 60 s doubled.
+    cf_websocket.reset_cf_timeouts()
+    cf_race._rate_paused_until.clear()
+    # slow.example (untried) goes first; busy.example starts beside it and gets the
+    # 429 while another domain is still there to take over.
+    assert _connect(["slow.example", "busy.example"])[1] == "slow.example"
+    assert 115 <= until[("busy.example", True)] - time.monotonic() <= 125
+    # Retry-After as an HTTP date works too.
+    assert cf_race._retry_after_s(WsHandshakeError(429, "x", {"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"})) == 0.0
+
+
+def test_a_lone_domain_sits_out_only_briefly_after_429(fake_connect, monkeypatch):
+    """With no other domain to go to (a user's own single domain), a 429 mustn't
+    cut the CF route off for minutes."""
+    from proxy.raw_websocket import WsHandshakeError
+    _, tries, _ = fake_connect
+
+    async def connect(host, domain, *, path, secure, timeout):
+        tries.append((host, secure, timeout))
+        raise WsHandshakeError(429, "HTTP/1.1 429", {"retry-after": "600"})
+    monkeypatch.setattr(raw_websocket.RawWebSocket, "connect", staticmethod(connect))
+    assert _connect(["own.example"]) is None
+    left = cf_websocket._cf_timeout_until[("own.example", False)] - time.monotonic()
+    assert 0 < left <= cf_race.RATE_LIMIT_ALONE_S
+
+
+def test_429s_side_by_side_count_once(fake_connect, monkeypatch):
+    """Tries that ran side by side and all got 429 make one pause, not a doubled one."""
+    from proxy.raw_websocket import WsHandshakeError
+    _fake = fake_connect
+
+    async def connect(host, domain, *, path, secure, timeout):
+        raise WsHandshakeError(429, "HTTP/1.1 429")
+    monkeypatch.setattr(raw_websocket.RawWebSocket, "connect", staticmethod(connect))
+    now = time.monotonic()
+    first = cf_race._rate_limit("busy.example", WsHandshakeError(429, "x"), now, alone=False)
+    again = cf_race._rate_limit("busy.example", WsHandshakeError(429, "x"), now + 1, alone=False)
+    assert first == cf_race.RATE_LIMIT_FIRST_S
+    assert again == cf_race.RATE_LIMIT_FIRST_S - 1  # the pause already running
+    assert cf_race._rate_limited["busy.example"] == 1
+
+
+def test_a_timeout_pause_doesnt_stand_in_for_a_429_pause(fake_connect):
+    """One mode sits out a 30 s timeout; a 429 in the other still gets its own pause."""
+    from proxy.raw_websocket import WsHandshakeError
+    now = time.monotonic()
+    cf_websocket._cf_timeout_until[("busy.example", False)] = now + 30
+    pause = cf_race._rate_limit(
+        "busy.example", WsHandshakeError(429, "x", {"retry-after": "600"}), now, alone=False)
+    assert pause == 600
+    for tls in (True, False):
+        assert cf_websocket._cf_timeout_until[("busy.example", tls)] == now + 600

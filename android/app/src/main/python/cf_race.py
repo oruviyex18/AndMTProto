@@ -27,6 +27,7 @@ _cfproxy_fallback in bridge.py.
 from __future__ import annotations
 
 import asyncio
+import email.utils
 import logging
 import math
 import time
@@ -34,6 +35,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from proxy import cf_websocket
+from proxy.raw_websocket import WsHandshakeError
 
 log = logging.getLogger('tg-mtproto-proxy')
 
@@ -49,6 +51,15 @@ BUDGET_S = 20.0
 FAILURE_MEMORY_S = 600.0
 # Weight of the newest time in a domain's average time to open.
 _EWMA = 0.3
+# A domain that answers HTTP 429 ("too many requests") sits out in both modes: for
+# the time its Retry-After asks (at most RATE_LIMIT_MAX_RETRY_S), else
+# RATE_LIMIT_FIRST_S, doubling with each 429 in a row up to RATE_LIMIT_MAX_S.
+RATE_LIMIT_FIRST_S = 60.0
+RATE_LIMIT_MAX_S = 900.0
+RATE_LIMIT_MAX_RETRY_S = 3600.0
+# With no other domain to go to (a user's own single CF domain), a long pause would
+# cut the CF route off: it then sits out only this long.
+RATE_LIMIT_ALONE_S = 5.0
 
 
 @dataclass
@@ -60,11 +71,16 @@ class _Record:
 
 # Per (domain, TLS): a domain can work in one mode and not the other.
 _records: Dict[Tuple[str, bool], _Record] = {}
+# 429s in a row per domain, for the doubling pause, and when its 429 pause ends.
+_rate_limited: Dict[str, int] = {}
+_rate_paused_until: Dict[str, float] = {}
 
 
 def reset() -> None:
     """From nothing at each core start (a new network ranks differently)."""
     _records.clear()
+    _rate_limited.clear()
+    _rate_paused_until.clear()
 
 
 def record_ok(name: str, tls: bool, ms: float) -> None:
@@ -118,6 +134,57 @@ def _mode(secure: bool, tls_first: bool, timeouts: int) -> bool:
 def _cooling(name: str, tls: bool, now: float) -> bool:
     retry_at = cf_websocket._cf_timeout_until.get((name, tls))
     return retry_at is not None and now < retry_at
+
+
+def _retry_after_s(exc: BaseException) -> Optional[float]:
+    """Seconds from an HTTP 429's Retry-After (seconds or an HTTP date), if any."""
+    value = (getattr(exc, "headers", None) or {}).get("retry-after", "").strip()
+    if not value:
+        return None
+    if value.isdigit():
+        return float(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when is None:
+        return None
+    return max(0.0, when.timestamp() - time.time())
+
+
+def _paused_until(name: str, now: float) -> float:
+    """When a pause of this domain in either mode ends (now if none runs; a try in
+    progress, marked inf, doesn't count)."""
+    ends = [at for tls in (True, False)
+            if (at := cf_websocket._cf_timeout_until.get((name, tls))) is not None
+            and at != math.inf and at > now]
+    return max(ends, default=now)
+
+
+def _rate_limit(name: str, exc: BaseException, now: float, alone: bool) -> float:
+    """Pauses a domain that answered 429 in both modes; returns the pause. A 429
+    while an earlier 429 pause runs (tries that ran side by side) doesn't make the
+    next pause longer; a timeout pause of one mode doesn't stand in for it.
+    [alone]: no other domain is there to take over."""
+    already = _rate_paused_until.get(name, 0.0)
+    if already > now:
+        return already - now
+    count = _rate_limited.get(name, 0) + 1
+    _rate_limited[name] = count
+    asked = _retry_after_s(exc)
+    if asked is not None:
+        pause = min(max(asked, 1.0), RATE_LIMIT_MAX_RETRY_S)
+    else:
+        pause = min(RATE_LIMIT_FIRST_S * 2 ** (count - 1), RATE_LIMIT_MAX_S)
+    if alone:
+        pause = min(pause, RATE_LIMIT_ALONE_S)
+    _rate_paused_until[name] = now + pause
+    until = cf_websocket._cf_timeout_until
+    for tls in (True, False):
+        current = until.get((name, tls))
+        if current is None or current == math.inf or current < now + pause:
+            until[(name, tls)] = now + pause
+    return pause
 
 
 def _timed_out(name: str, tls: bool, now: float) -> None:
@@ -187,6 +254,8 @@ async def connect(candidates: Iterable[Tuple[str, str]], *, label: str,
                     if winner is None:
                         winner = (task.result(), name)
                         record_ok(name, tls, (loop.time() - at) * 1000)
+                        _rate_limited.pop(name, None)
+                        _rate_paused_until.pop(name, None)
                         until.pop((name, tls), None)
                         stats = cf_websocket._cf_connection_stats
                         if tls:
@@ -203,6 +272,12 @@ async def connect(candidates: Iterable[Tuple[str, str]], *, label: str,
                     timed_out += 1
                     log.warning('[%s] CF WebSocket timed out (host=%s tls=%s); retry in %.0fs',
                                 label, host, tls, cf_websocket.CF_TIMEOUT_COOLDOWN)
+                elif isinstance(exc, WsHandshakeError) and exc.status_code == 429:
+                    alone = not any(other != name and _paused_until(other, now) <= now
+                                    for other, _, _ in plan)
+                    pause = _rate_limit(name, exc, now, alone)
+                    log.warning('[%s] CF WebSocket got HTTP 429 (host=%s); domain sits out %.0fs',
+                                label, host, pause)
                 else:
                     _restore_pause(name, tls, retry_at)
                     log.warning('[%s] CF WebSocket failed (host=%s tls=%s): %r',
