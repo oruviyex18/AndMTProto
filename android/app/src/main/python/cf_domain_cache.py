@@ -7,15 +7,18 @@ current one from GitHub (raw.githubusercontent.com) at start and every hour. Whe
 GitHub is unreachable (often on Russian mobile data: "Failed to fetch CF proxy
 domain list" in the log), it keeps the built-in list, which ages with every day
 since the release. This saves each good list fetched (config._fetch_cfproxy_domain_list),
-starts the core from the saved one while it is no older than MAX_AGE_DAYS
-(config.CFPROXY_DEFAULT_DOMAINS, which start_cfproxy_domain_refresh reads at each
-start), and answers a failed fetch with it.
+starts the core from the saved one while it is no older than MAX_AGE_DAYS and was
+saved under the release now installed (an update whose core ships a different
+built-in list makes it stale) (config.CFPROXY_DEFAULT_DOMAINS, which
+start_cfproxy_domain_refresh reads at each start), and answers a failed fetch with
+it. An unchanged list is written again at most once a day.
 
 Review it whenever upstream changes refresh_cfproxy_domains,
 start_cfproxy_domain_refresh or _fetch_cfproxy_domain_list in config.py.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -30,9 +33,20 @@ log = logging.getLogger('tg-mtproto-proxy')
 FILE_NAME = "cf_domains.json"
 # A list fetched longer ago than this may name domains that are gone.
 MAX_AGE_DAYS = 60
+# An unchanged list is written again only this often (to keep its time current).
+RESAVE_S = 86400
 
 _path: Optional[str] = None
 _built_in: List[str] = list(config.CFPROXY_DEFAULT_DOMAINS)
+
+
+def _fingerprint(domains: List[str]) -> str:
+    return hashlib.sha256("\n".join(sorted(domains)).encode()).hexdigest()[:16]
+
+
+# The built-in list the saved one goes with: after an update whose core ships a
+# different (newer) list, a list saved before it isn't used.
+_BUILT_IN_ID = _fingerprint(_built_in)
 _upstream_fetch: Any = None
 # The last fetch was answered with the saved list (see _FromSavedList).
 _answered_from_saved = False
@@ -74,6 +88,8 @@ def load(now: Optional[float] = None) -> Optional[dict]:
     saved = data.get("saved")
     if not domains or not isinstance(saved, (int, float)):
         return None
+    if data.get("built_in") != _BUILT_IN_ID:
+        return None  # saved before the release now installed
     now = time.time() if now is None else now
     if not -86400 <= now - saved <= MAX_AGE_DAYS * 86400:
         return None  # too old, or saved under a clock far ahead
@@ -83,7 +99,8 @@ def load(now: Optional[float] = None) -> Optional[dict]:
 def save(domains: List[str], now: Optional[float] = None) -> None:
     if not _path:
         return
-    data = {"domains": domains, "saved": time.time() if now is None else now}
+    data = {"domains": domains, "saved": time.time() if now is None else now,
+            "built_in": _BUILT_IN_ID}
     try:
         folder = os.path.dirname(_path) or "."
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".cf_domains.", suffix=".tmp")
@@ -102,7 +119,10 @@ def _fetch() -> List[str]:
     fetched = _upstream_fetch()
     pool = _valid(fetched)
     if pool:
-        save(pool)
+        saved = load()
+        # Written when the list changed, or once a day to keep its time current.
+        if not saved or saved["domains"] != pool or time.time() - saved["saved"] >= RESAVE_S:
+            save(pool)
         return fetched
     saved = load()
     if saved:
