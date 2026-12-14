@@ -278,7 +278,7 @@ def test_429s_side_by_side_count_once(fake_connect, monkeypatch):
     first = cf_race._rate_limit("busy.example", WsHandshakeError(429, "x"), now, alone=False)
     again = cf_race._rate_limit("busy.example", WsHandshakeError(429, "x"), now + 1, alone=False)
     assert first == cf_race.RATE_LIMIT_FIRST_S
-    assert again == cf_race.RATE_LIMIT_FIRST_S - 1  # the pause already running
+    assert again == pytest.approx(cf_race.RATE_LIMIT_FIRST_S - 1)  # the pause already running
     assert cf_race._rate_limited["busy.example"] == 1
 
 
