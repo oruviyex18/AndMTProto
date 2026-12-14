@@ -67,6 +67,11 @@
 
 New versions install over old ones and keep your settings. The exceptions are version `1.11.2-android.1` and debug builds you made yourself: they're signed with a different key, so uninstall them first.
 
+**If it won't install**
+
+- **"Package appears to be corrupt"**, "There was a problem parsing the package" or similar: the file most likely didn't download completely (this sometimes happens with GitHub). Download the APK again; the downloaded file's size should match the size under **Assets**. If the browser warns that the file may be harmful, choose "Download anyway".
+- **"App not compatible"**, or the install doesn't start on a budget phone: check whether its Android is 32-bit. Some models (for example, the Samsung Galaxy A13) have a 64-bit processor but run Android in 32-bit mode. Any system info app can tell you: if its list of supported architectures (ABIs) doesn't include `arm64-v8a` (or `x86_64`), Android is 32-bit. AndMTProto doesn't work on such phones, and there won't be a 32-bit version: the Python runtime the proxy core runs on is only available for 32-bit Android with older Python versions, and the core needs a newer one.
+
 ### Features
 
 - **Big start button** on the main screen: the proxy runs in the background as a service with a notification. Below it you see the state, the routes (WebSocket / Cloudflare) and connection stats
