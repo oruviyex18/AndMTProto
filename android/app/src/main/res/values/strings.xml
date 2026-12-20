@@ -134,7 +134,7 @@
     <string name="dc_way_worker">your Worker</string>
     <string name="dc_way_tcp">TCP</string>
     <string name="dc_way_fails">fails</string>
-    <string name="dc_failing">DC %1$s: nothing comes back. If photos from some chats don\'t load, your own free CF Worker usually helps: Settings → CF Worker guide.</string>
+    <string name="dc_failing">DC %1$s: nothing comes back. If photos from some chats don\'t load, your own free CF Worker usually helps.</string>
     <string name="dc_failing_worker">DC %1$s: nothing comes back, through your CF Worker too. Check it with Check routes on the main screen.</string>
     <string name="stat_last_hour">last hour</string>
     <string name="stat_traffic">↑ %1$s</string>

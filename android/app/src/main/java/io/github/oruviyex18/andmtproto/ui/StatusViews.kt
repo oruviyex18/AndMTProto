@@ -20,6 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -257,6 +258,11 @@ internal fun DcChips(status: ProxyStatus, ownWorker: Boolean) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            if (!ownWorker) {
+                val context = LocalContext.current
+                val guide = stringResource(R.string.cf_worker_guide_url)
+                TextButton(onClick = { context.openUrl(guide) }) { Text(stringResource(R.string.cf_worker_guide)) }
+            }
         }
     }
 }

@@ -37,7 +37,8 @@ _KEEP = 200  # outcomes kept per DC
 # A connection that keeps getting data counts again this often.
 MARK_EVERY_S = 60.0
 # A DC whose latest connections all failed counts as failing, whatever worked
-# earlier in the window.
+# earlier in the window, unless a connection got data within MARK_EVERY_S (one
+# that stays open counts again that often).
 FAILING_AFTER = 3
 
 WS, CF, WORKER, TCP = "ws", "cf", "worker", "tcp"
@@ -178,12 +179,15 @@ def status(now: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
     result: Dict[str, Dict[str, Any]] = {}
     with _lock:
         for dc, outcomes in sorted(_outcomes.items()):
-            recent = [w for at, w in outcomes if now - at < WINDOW_S]
-            if not recent:
+            timed = [(at, w) for at, w in outcomes if now - at < WINDOW_S]
+            if not timed:
                 continue
+            recent = [w for _, w in timed]
             ok = [w for w in recent if w is not None]
-            failing = len(recent) >= FAILING_AFTER and all(
-                w is None for w in recent[-FAILING_AFTER:])
+            failing = (len(recent) >= FAILING_AFTER
+                       and all(w is None for w in recent[-FAILING_AFTER:])
+                       and not any(w is not None and now - at < MARK_EVERY_S
+                                   for at, w in timed))
             result[str(dc)] = {"way": ok[-1] if ok and not failing else None, "ok": len(ok),
                                "failed": len(recent) - len(ok)}
     return result

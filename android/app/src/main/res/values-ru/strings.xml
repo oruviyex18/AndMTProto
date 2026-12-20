@@ -130,7 +130,7 @@
     <string name="dc_way_worker">ваш Worker</string>
     <string name="dc_way_tcp">TCP</string>
     <string name="dc_way_fails">не отвечает</string>
-    <string name="dc_failing">DC %1$s: ничего не приходит. Если не грузятся фото из некоторых чатов, обычно помогает свой бесплатный CF Worker: Настройки → Инструкция CF Worker.</string>
+    <string name="dc_failing">DC %1$s: ничего не приходит. Если не грузятся фото из некоторых чатов, обычно помогает свой бесплатный CF Worker.</string>
     <string name="dc_failing_worker">DC %1$s: ничего не приходит, в том числе через ваш CF Worker. Проверьте его кнопкой «Проверить маршруты» на главном экране.</string>
     <string name="stat_last_hour">за час</string>
     <string name="stat_traffic">↑ %1$s</string>

@@ -188,3 +188,13 @@ def test_a_dc_that_fails_now_shows_as_failing(clock):
     clock[0] += 20
     dc_health.record(5, dc_health.CF, clock[0])
     assert dc_health.status()["5"]["way"] == "cf"  # back
+
+
+def test_a_dc_with_a_live_connection_isnt_failing(clock):
+    dc_health.record(2, dc_health.WS, clock[0])  # a long connection's mark
+    for _ in range(dc_health.FAILING_AFTER):
+        clock[0] += 5
+        dc_health.record(2, None, clock[0])
+    assert dc_health.status()["2"]["way"] == "ws"  # data came back under a minute ago
+    clock[0] += dc_health.MARK_EVERY_S
+    assert dc_health.status()["2"]["way"] is None  # no new mark: it went quiet too
