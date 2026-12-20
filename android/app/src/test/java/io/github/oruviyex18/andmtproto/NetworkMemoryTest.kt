@@ -45,6 +45,10 @@ class NetworkMemoryTest {
         assertEquals(plain, startWay(plain, auto, setOf(CfTransport.BYPASS), rootMode = false))
         assertNull(startWay(bypass, auto, emptySet(), rootMode = true))
         assertEquals(plain, startWay(plain, auto, emptySet(), rootMode = true))
+        // Plain TLS remembered with a root strategy needs the module.
+        val underRoot = RememberedWay(CfTransport.TLS, "", 1_000L, rootStrategy = 1)
+        assertEquals(underRoot, startWay(underRoot, auto, emptySet(), rootMode = true))
+        assertNull(startWay(underRoot, auto, emptySet(), rootMode = false))
     }
 
     @Test
@@ -65,7 +69,8 @@ class NetworkMemoryTest {
     fun dcSummaryForTheReport() {
         assertEquals("none used", dcSummary(emptyMap()))
         assertEquals(
-            "DC2 WebSocket (4 ok, 0 failed), DC5 fails (0 ok, 3 failed), DC1 own CF Worker (1 ok, 1 failed)",
+            "DC2 WebSocket (data back 4×, 0 connections failed), DC5 fails (data back 0×, 3 connections failed), " +
+                "DC1 own CF Worker (data back 1×, 1 connections failed)",
             dcSummary(linkedMapOf(2 to DcStatus("ws", 4, 0), 5 to DcStatus(null, 0, 3), 1 to DcStatus("worker", 1, 1))),
         )
     }

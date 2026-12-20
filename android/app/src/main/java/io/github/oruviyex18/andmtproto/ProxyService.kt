@@ -62,8 +62,12 @@ class ProxyService : Service() {
     /** The root mode module's strategy last asked for, until it runs ([awaitRootStrategy]). */
     private var pendingRootStrategy: Int? = null
 
-    /** The root mode module's strategies tried on one network since plain TLS last got through. */
-    private class RootTried(val network: Network) {
+    /**
+     * The root mode module's strategies tried on one network since plain TLS last
+     * got through; tried again after [ROOT_RETRY_MS], since on some networks each
+     * gets through only some of the time.
+     */
+    private class RootTried(val network: Network, val since: Long) {
         val indexes = mutableSetOf<Int>()
         var noted = false
     }
@@ -229,16 +233,22 @@ class ProxyService : Service() {
                 SettingsStore(this).save(base)
             }
         }
-        val rootWanted = remembered?.rootStrategy
-        if (rootModule != null && rootWanted != null && rootWanted != rootModule.index && rootWanted < rootModule.count) {
-            // The module's strategy that got plain TLS through here last time; the
-            // check once the core listens waits for the module to switch.
+        // The root mode module's strategy that got plain TLS through here last time,
+        // else its first (the one tested on most networks), not whichever another
+        // network left it on; the check once the core listens waits for the switch.
+        val rootRemembered = remembered?.rootStrategy?.takeIf { rootModule != null && it < rootModule.count }
+        val rootWanted = rootRemembered ?: 0
+        if (rootModule != null && rootWanted != rootModule.index) {
             RootModule.request(this, rootWanted)
             pendingRootStrategy = rootWanted
+            val why = if (rootRemembered != null) {
+                "which got plain TLS through on ${describeNetwork(startOn)} on ${day(remembered.atMillis)}"
+            } else {
+                "nothing is remembered for ${describeNetwork(startOn)}"
+            }
             rememberedNote = listOfNotNull(
                 rememberedNote,
-                "Asking the root mode module for its strategy ${rootWanted + 1} of ${rootModule.count}, " +
-                    "which got plain TLS through on ${describeNetwork(startOn)} on ${day(remembered.atMillis)}",
+                "Asking the root mode module for its strategy ${rootWanted + 1} of ${rootModule.count}: $why",
             ).joinToString("; ")
         }
         val tlsHint = remembered?.strategy?.takeIf { remembered.transport == CfTransport.BYPASS }.orEmpty()
@@ -493,7 +503,9 @@ class ProxyService : Service() {
             return false
         }
         if (module.count <= 1) return false
-        val tried = rootTried?.takeIf { it.network == on } ?: RootTried(on).also { rootTried = it }
+        val now = SystemClock.elapsedRealtime()
+        val tried = rootTried?.takeIf { it.network == on && now - it.since < ROOT_RETRY_MS }
+            ?: RootTried(on, now).also { rootTried = it }
         tried.indexes += module.index
         val next = nextRootStrategy(module.count, tried.indexes)
         if (next == null) {
@@ -746,6 +758,7 @@ class ProxyService : Service() {
 
         /** The module looks for a request every 5 s; then it restarts nfqws and writes its status. */
         private const val ROOT_SWITCH_WAIT_MS = 40_000L
+        private const val ROOT_RETRY_MS = 30 * 60_000L
         private const val STARTUP_POLL_MS = 500L
         private const val NETWORK_BACK_SETTLE_MS = 3_000L
         private const val NETWORK_SWITCH_SETTLE_MS = 15_000L

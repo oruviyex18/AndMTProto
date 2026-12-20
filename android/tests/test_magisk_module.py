@@ -138,8 +138,19 @@ def test_the_status_says_which_strategy_of_how_many(tmp_path):
     import json
     (tmp_path / "mod").mkdir()
     (tmp_path / "mod" / "module.prop").write_text("version=1.12.0-android.10\n")
-    out, files, _ = _sh(tmp_path, 'echo 1 > "$INDEX_FILE"; BOOT_COUNT=7; chown() { :; }; chcon() { :; }; '
+    out, files, _ = _sh(tmp_path, 'echo 1 > "$INDEX_FILE"; BOOT_COUNT=7; setuidgid() { shift; "$@"; }; '
                                   'write_status running 10281; cat "$APP_FILES/root_module.json"')
     status = json.loads(out.splitlines()[-1])
     assert (status["index"], status["count"], status["boot"]) == (1, 2, 7)
     assert status["strategy"].startswith("--dpi-desync=fake ")
+    assert not (files / ".root_module.json.tmp").exists()
+
+
+def test_the_status_is_put_in_place_as_the_app(tmp_path):
+    # Root only builds it; the copy into the app's directory runs as the app's
+    # user (setuidgid), so a link the app left there gets no root write.
+    (tmp_path / "mod").mkdir()
+    (tmp_path / "mod" / "module.prop").write_text("version=x\n")
+    out, _, _ = _sh(tmp_path, 'setuidgid() { echo "AS $1"; shift; "$@"; }; BOOT_COUNT=1; '
+                              'write_status running 10281')
+    assert out.splitlines()[0] == "AS 10281"

@@ -131,7 +131,8 @@ internal fun dcSummary(dcs: Map<Int, DcStatus>): String {
     val names = mapOf("ws" to "WebSocket", "cf" to "CF proxy", "worker" to "own CF Worker", "tcp" to "TCP")
     return dcs.entries.joinToString(", ") { (dc, s) ->
         val way = s.way?.let { names[it] ?: it } ?: "fails"
-        "DC$dc $way (${s.ok} ok, ${s.failed} failed)"
+        // ok: data came back (once a minute at most per connection); failed: connections.
+        "DC$dc $way (data back ${s.ok}×, ${s.failed} connections failed)"
     }
 }
 

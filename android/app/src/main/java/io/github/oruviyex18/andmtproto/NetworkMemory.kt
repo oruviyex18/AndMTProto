@@ -103,6 +103,8 @@ internal fun startWay(
     if (remembered == null || !settings.cfproxy || !settings.cfAuto) return null
     if (remembered.transport in stalled) return null
     if (rootMode && remembered.transport == CfTransport.BYPASS) return null
+    // Plain TLS that got through only because of the root mode module, which is gone.
+    if (!rootMode && remembered.rootStrategy != null) return null
     return remembered
 }
 

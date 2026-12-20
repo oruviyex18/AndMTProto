@@ -150,19 +150,20 @@ rules_for() {
 }
 
 # write_status <state> <uid>: a small JSON file in the app's own files directory,
-# owned by the app and labelled like the directory, so the app can read it.
+# owned by the app and labelled like the directory, so the app can read it. Root
+# builds it in its own RUN_DIR; the app's user puts it in place, so a link the app
+# left in its directory leads only where the app could write anyway.
 write_status() {
-    local dir="$APP_FILES" tmp
+    local dir="$APP_FILES" built="$RUN_DIR/status" label
     [ -d "$dir" ] || return 0
-    tmp="$dir/.$STATUS_NAME.tmp"
     printf '{"module":"andmtproto-nfqws","version":"%s","state":"%s","strategy":"%s","index":%s,"count":%s,"updated":%s,"boot":%s}\n' \
         "$(grep '^version=' "$MODDIR/module.prop" | cut -d= -f2)" "$1" \
         "$(strategy | sed 's/\\/\\\\/g; s/"/\\"/g; s|'"$MODDIR"'|@MODDIR@|g')" "$(strategy_index)" \
-        "$(strategy_count)" "$(date +%s)" "${BOOT_COUNT:-$(boot_count)}" > "$tmp" || return 0
-    chown "$2:$2" "$tmp"
-    chmod 600 "$tmp"
-    chcon "$(ls -Zd "$dir" | awk '{print $1}')" "$tmp" 2>/dev/null
-    mv -f "$tmp" "$dir/$STATUS_NAME"
+        "$(strategy_count)" "$(date +%s)" "${BOOT_COUNT:-$(boot_count)}" > "$built" || return 0
+    label=$(ls -Zd "$dir" | awk '{print $1}')
+    setuidgid "$2" sh -c 'tmp="$1/.$2.tmp"; rm -f "$tmp"; cat > "$tmp" && chmod 600 "$tmp" &&
+        { chcon "$3" "$tmp" 2>/dev/null; mv -f "$tmp" "$1/$2"; }' \
+        status "$dir" "$STATUS_NAME" "$label" < "$built"
 }
 
 remove_status() {
