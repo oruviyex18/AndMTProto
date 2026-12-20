@@ -29,7 +29,7 @@ internal fun Context.startActivitySafely(intent: Intent): Boolean = try {
     false
 }
 
-private fun Context.appDetailsIntent() =
+internal fun Context.appDetailsIntent() =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri())
 
 internal fun Context.toast(resId: Int, long: Boolean = false) {

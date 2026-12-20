@@ -17,7 +17,7 @@
     <string name="telegram_not_found">Telegram не установлен. Скопируйте ссылку.</string>
     <string name="battery_hint">Оптимизация батареи может остановить прокси в фоне. В открывшемся списке найдите AndMTProto и отключите для него оптимизацию (если его там нет, переключите список на все приложения).</string>
     <string name="battery_button">Разрешить работу в фоне</string>
-    <string name="miui_background_hint">На Xiaomi (MIUI / HyperOS) система может остановить прокси в фоне. Нажмите «Разрешить работу в фоне», выберите AndMTProto → «Контроль фоновой активности» → «Нет ограничений». Если карточка не исчезает, хотя всё настроено, нажмите «Готово».</string>
+    <string name="miui_background_hint">На Xiaomi (MIUI / HyperOS) система может остановить прокси в фоне. Нажмите «Разрешить работу в фоне», выберите AndMTProto → «Контроль фоновой активности» → «Нет ограничений». Если шаг не отмечается, хотя всё настроено, нажмите «Готово».</string>
     <string name="miui_autostart_hint">Для AndMTProto выключен автозапуск: прокси не запустится вместе с телефоном и не перезапустится, если система его остановит. Нажмите кнопку ниже и включите для AndMTProto «Автозапуск».</string>
     <string name="miui_autostart_unknown">Включите для AndMTProto «Автозапуск», иначе прокси не запустится вместе с телефоном и не перезапустится, если система его остановит. На этом телефоне приложение не может проверить эту настройку, поэтому, когда всё готово, нажмите «Готово».</string>
     <string name="miui_button">Открыть настройки автозапуска</string>
@@ -242,4 +242,14 @@
     <string name="settings_file_write_failed">Не удалось сохранить файл</string>
     <string name="settings_file_loaded">Настройки загружены. Проверьте их и выйдите из настроек, чтобы сохранить.</string>
     <string name="settings_file_not_ours">Это не файл настроек AndMTProto</string>
+    <string name="setup_title">Настройте телефон для работы в фоне</string>
+    <string name="setup_intro">Эти шаги нужны, чтобы прокси работал при выключенном экране и запускался вместе с телефоном. Каждая кнопка открывает нужные настройки; когда вы вернётесь, приложение само отметит шаг.</string>
+    <string name="setup_progress">Готово: %1$d/%2$d</string>
+    <string name="setup_skip">Не нужно</string>
+    <string name="setup_boot_title">Запуск при включении</string>
+    <string name="setup_boot_hint">Прокси сам запустится, когда телефон включится, и Telegram будет работать, даже если AndMTProto не открывать.</string>
+    <string name="setup_boot_button">Включить</string>
+    <string name="setup_notifications_title">Уведомления</string>
+    <string name="setup_notifications_hint">Уведомление показывает, что прокси включён, а ещё через уведомления AndMTProto сообщает о новой версии. В открывшихся настройках включите уведомления для AndMTProto.</string>
+    <string name="setup_notifications_button">Открыть настройки уведомлений</string>
 </resources>

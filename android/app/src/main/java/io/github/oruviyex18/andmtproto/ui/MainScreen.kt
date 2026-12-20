@@ -64,9 +64,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     val stalled by ProxyCore.stalled.collectAsStateWithLifecycle()
     val cfCheck by ProxyCore.cfCheck.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
-    val miuiBackgroundDone by vm.miuiBackgroundDone.collectAsStateWithLifecycle()
-    val miuiAutostartDone by vm.miuiAutostartDone.collectAsStateWithLifecycle()
-    val oemAutostartDone by vm.oemAutostartDone.collectAsStateWithLifecycle()
+    val setupDone by vm.setupDone.collectAsStateWithLifecycle()
     val startProxy = rememberProxyStarter()
     var logShown by rememberSaveable { mutableStateOf(false) }
     var routesShown by rememberSaveable { mutableStateOf(false) }
@@ -128,9 +126,18 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             if (status.state == ProxyState.RUNNING) {
                 TextButton(onClick = { routesShown = true }) { Text(stringResource(R.string.route_check_open)) }
             }
-            BatteryCard(dismissed = miuiBackgroundDone, onDismiss = vm::markMiuiBackgroundDone)
-            MiuiAutostartCard(dismissed = miuiAutostartDone, onDismiss = vm::markMiuiAutostartDone)
-            OemAutostartCard(dismissed = oemAutostartDone, onDismiss = vm::markOemAutostartDone)
+            SetupChecklist(
+                startOnBoot = saved.startOnBoot,
+                actions = SetupActions(
+                    backgroundConfirmed = SetupStep.BACKGROUND in setupDone,
+                    autostartConfirmed = SetupStep.AUTOSTART in setupDone,
+                    bootSkipped = SetupStep.BOOT in setupDone,
+                    notificationsSkipped = SetupStep.NOTIFICATIONS in setupDone,
+                    confirm = vm::markSetupDone,
+                    skip = vm::markSetupDone,
+                    turnOnBoot = vm::turnOnStartOnBoot,
+                ),
+            )
             UpdateSection(
                 state = updater,
                 available = update,

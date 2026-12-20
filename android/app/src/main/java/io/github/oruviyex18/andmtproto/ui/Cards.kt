@@ -244,79 +244,6 @@ internal fun TelegramCard(state: TelegramCardState, onOpen: () -> Unit, onCopy: 
     }
 }
 
-/**
- * Asks to exempt the app from battery optimisation until it is. On MIUI / HyperOS the
- * button opens MIUI's own list, where "No restrictions" in the app's background
- * activity control grants this same Android exemption (checked on MIUI 14 and
- * HyperOS 3; every other mode takes it away again). Other MIUI builds may not do
- * that, so there the user can also close the card with [onDismiss].
- */
-@Composable
-fun BatteryCard(dismissed: Boolean, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val pm = remember { context.getSystemService(PowerManager::class.java) }
-    val exempt = rememberOnResume { pm.isIgnoringBatteryOptimizations(context.packageName) }
-    if (exempt || (isMiui && dismissed)) return
-    AttentionCard(
-        title = stringResource(R.string.card_background_title),
-        body = stringResource(if (isMiui) R.string.miui_background_hint else R.string.battery_hint),
-        container = MaterialTheme.colorScheme.tertiaryContainer,
-        content = MaterialTheme.colorScheme.onTertiaryContainer,
-    ) {
-        if (isMiui) TextButton(onClick = onDismiss) { Text(stringResource(R.string.card_done)) }
-        TextButton(onClick = { context.openBatteryOptimizationSettings() }) {
-            Text(stringResource(R.string.battery_button))
-        }
-    }
-}
-
-/**
- * MIUI / HyperOS's Autostart switch, shown only while it reads as off or can't be
- * read. [onDismiss] closes it for good, e.g. where the read doesn't follow the switch
- * or the user keeps Autostart off on purpose.
- */
-@Composable
-fun MiuiAutostartCard(dismissed: Boolean, onDismiss: () -> Unit) {
-    if (!isMiui) return
-    val context = LocalContext.current
-    val enabled = rememberOnResume { context.miuiAutostartEnabled() }
-    if (enabled == true || dismissed) return
-    AttentionCard(
-        title = stringResource(R.string.card_autostart_title),
-        body = stringResource(if (enabled == null) R.string.miui_autostart_unknown else R.string.miui_autostart_hint),
-        container = MaterialTheme.colorScheme.tertiaryContainer,
-        content = MaterialTheme.colorScheme.onTertiaryContainer,
-    ) {
-        TextButton(onClick = onDismiss) { Text(stringResource(R.string.card_done)) }
-        TextButton(onClick = { context.openMiuiAutostart() }) {
-            Text(stringResource(R.string.miui_button))
-        }
-    }
-}
-
-/**
- * The autostart list of Huawei, Honor, Oppo / Realme / OnePlus and Vivo / iQOO
- * phones ([OemAutostart]), which stop background apps outside Android's battery
- * optimisation. Its state can't be read, so the card stays until [onDismiss].
- */
-@Composable
-fun OemAutostartCard(dismissed: Boolean, onDismiss: () -> Unit) {
-    val oem = oemAutostart ?: return
-    if (dismissed) return
-    val context = LocalContext.current
-    AttentionCard(
-        title = stringResource(R.string.card_autostart_title),
-        body = stringResource(oem.hint),
-        container = MaterialTheme.colorScheme.tertiaryContainer,
-        content = MaterialTheme.colorScheme.onTertiaryContainer,
-    ) {
-        TextButton(onClick = onDismiss) { Text(stringResource(R.string.card_done)) }
-        TextButton(onClick = { context.openOemAutostart(oem) }) {
-            Text(stringResource(R.string.miui_button))
-        }
-    }
-}
-
 /** Reads after each resume: MIUI applies a background-activity choice about 1 s after its screen closes. */
 private const val RECHECKS = 4
 private const val RECHECK_INTERVAL_MS = 1_000L
@@ -326,7 +253,7 @@ private const val RECHECK_INTERVAL_MS = 1_000L
  * times in the seconds after it, so a setting the system applies late still shows.
  */
 @Composable
-private fun <T> rememberOnResume(read: () -> T): T {
+internal fun <T> rememberOnResume(read: () -> T): T {
     val currentRead by rememberUpdatedState(read)
     var value by remember { mutableStateOf(read()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle

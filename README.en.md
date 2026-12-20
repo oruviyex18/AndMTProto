@@ -76,7 +76,7 @@ New versions install over old ones and keep your settings. The exceptions are ve
 
 - **Big start button** on the main screen: the proxy runs in the background as a service with a notification. Below it you see the state, the routes (WebSocket / Cloudflare) and connection stats
 - **Open in Telegram / Copy link**: on the main screen after starting, until Telegram connects; then in the ⋮ menu of the “Telegram connected” card, and always in **Settings → Telegram link**
-- **Hint cards**: background work, errors, redundant proxies in Telegram, a new version; they go away once the problem is solved
+- **Hint cards**: errors, redundant proxies in Telegram, a new version; they go away once the problem is solved
 - **Settings** (top bar): connection, route, masking (Fake TLS), app and advanced options. The secret is hidden. Changes are saved when you leave Settings, and a running proxy restarts
 - **Log** (top bar): the latest log lines with a warnings / errors filter and copy; **Send full log** shares the whole log as a file (with dates). At every proxy start the log records the AndMTProto version, the phone model and Android version, battery optimisation and notifications, the main settings (without domains) and the network: Wi-Fi or mobile (with the carrier), the Wi-Fi band and signal, the local subnet, IPv6, the Private DNS mode and the MTU. The secret, domain names, the Wi-Fi network name and a public IP are not logged
 - **TLS-blocking bypass**: since 16 Nov 2026 Russia blocks the CF proxy by the site name at the start of the TLS connection. By default AndMTProto splits that first message into two TLS records and two TCP packets, so the ISP's filter can't read the name while Cloudflare reassembles it as usual; no root needed. In **Settings → Route → CF connection**, "Choose automatically" is on by default: at every start, on a network change and when nothing gets through for a minute, AndMTProto checks the ways to connect and uses the first that works (TLS with the bypass, plain TLS, no TLS), meaning Telegram answers through it and more than 24 KB pass one connection each way: some ISPs cut connections to Cloudflare off after about 16 KB, and then the main screen says only another network or a VPN helps; the one in use shows under that option and on the main screen, and a card appears if none works. You can also fix one way for good: "TLS with blocking bypass", "Plain TLS" or "No TLS (port 80)", which AndMTProto then never changes. For the bypass you can pick a strategy: "Automatic" (the default: AndMTProto checks the ready-made strategies at start and on a network change and uses the first that works, meaning Telegram actually answers through it: on Beeline mobile data on 18 Nov 2026 the split connection opened but carried no data, and AndMTProto picked "Bare domain in SNI" there), one of them, or your own, ByeDPI-style (`--tlsrec`, `--split`, `--oob`, `--sni-parent`).
@@ -86,7 +86,7 @@ New versions install over old ones and keep your settings. The exceptions are ve
 - **Check for updates daily** (on by default): once a day AndMTProto checks the GitHub releases and shows a notification when a new version is out. Tapping it opens AndMTProto, where a card offers the update
 - **Quick Settings tile**: turns the proxy on and off from the notification shade
 - **Start on boot**: the proxy starts by itself after a restart (after the first unlock); on by default
-- Hints for background work: battery optimisation and Autostart on Xiaomi (MIUI / HyperOS)
+- **Phone setup for background work**: one checklist card on the main screen: background work (battery optimisation), Autostart (Xiaomi, Huawei, Honor, OPPO / realme / OnePlus, Vivo), Start on boot and notifications. Each button opens the right settings, and when you come back AndMTProto ticks the step by itself; where a setting can't be read, tick it with “Done”. The card goes away once everything is done
 
 ### Setting up Telegram
 
@@ -111,7 +111,7 @@ If Telegram doesn't open, tap **Copy link**, send the link to your Saved Message
 
 ### Background work
 
-To keep the system from stopping the proxy:
+To keep the system from stopping the proxy, go through the steps of the “Set up the phone for background work” card on the main screen. What to do at each step:
 
 - Tap **Allow background work** in AndMTProto. In the list that opens, find AndMTProto and turn battery optimisation off for it (the wording depends on the phone).
 - **Xiaomi, Redmi, POCO (MIUI / HyperOS):** tap **Allow background work**, pick AndMTProto, open its background activity control and choose "No restrictions". Then tap **Open Autostart settings** and turn on Autostart for AndMTProto.

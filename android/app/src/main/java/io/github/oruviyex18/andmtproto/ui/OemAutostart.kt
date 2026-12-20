@@ -12,7 +12,7 @@ import io.github.oruviyex18.andmtproto.R
 /**
  * Phone makers besides Xiaomi whose system stops background apps and keeps its own
  * "autostart" list, outside Android's battery optimisation. Unlike MIUI's switch,
- * their state can't be read, so [OemAutostartCard] stays until the user closes it.
+ * their state can't be read, so the setup checklist ([SetupChecklist]) asks the user to tick it.
  *
  * [screens] (package, activity) are the system screens for that list, tried in order: their names
  * differ by OS version, and some builds don't export them (the start then fails
