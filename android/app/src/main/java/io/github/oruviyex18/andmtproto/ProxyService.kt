@@ -566,7 +566,10 @@ class ProxyService : Service() {
     private suspend fun checkCf(on: Network, fresh: Boolean): ProxyCore.CfProbe? {
         if (!settings.cfproxy || !settings.cfAuto) return null
         if (fresh) ProxyCore.forgetCfPick()
-        val probe = ProxyCore.probeCf()
+        // Under the root mode module the app's own bypass is never used: not checked
+        // (its strategies' large checks would add about 40 s).
+        val rootMode = RootModule.active(this) != null
+        val probe = ProxyCore.probeCf(skipBypass = rootMode)
         if (on != (network ?: connectivity.activeNetwork)) return null // a result for a network that's gone
         if (probe == null) {
             ProxyCore.setCfCheck(
@@ -574,10 +577,9 @@ class ProxyService : Service() {
             )
             return null
         }
-        noteProbe(on, probe)
+        noteProbe(on, probe, bypassChecked = !rootMode)
         // The cards and the cut-off state come from the check alone; the ways set
         // aside only change which of the working ways is used.
-        val rootMode = RootModule.active(this) != null
         val (target, cutOff, takeBack) =
             cfCheckOutcome(probe, stalledWays.on(on, SystemClock.elapsedRealtime()), settings.cfTransport, rootMode)
         ProxyCore.setCfCheck(
@@ -629,8 +631,9 @@ class ProxyService : Service() {
         CfTransport.PLAIN -> "no TLS"
     }
 
-    private fun noteProbe(on: Network, probe: ProxyCore.CfProbe) {
+    private fun noteProbe(on: Network, probe: ProxyCore.CfProbe, bypassChecked: Boolean) {
         fun word(t: CfTransport) = when {
+            t == CfTransport.BYPASS && !bypassChecked -> "not checked (root mode)"
             probe.worksFully(t) -> "works"
             probe.works(t) -> "answers, but cut off after a few KB"
             else -> "blocked"

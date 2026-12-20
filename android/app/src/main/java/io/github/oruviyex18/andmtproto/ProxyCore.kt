@@ -228,9 +228,9 @@ object ProxyCore {
     }
 
     /** Runs android_entry.probe_cf (several seconds) off the lifecycle thread, so polls go on. */
-    suspend fun probeCf(): CfProbe? = withContext(Dispatchers.IO) {
+    suspend fun probeCf(skipBypass: Boolean = false): CfProbe? = withContext(Dispatchers.IO) {
         try {
-            val o = JSONObject(module.callAttr("probe_cf").toString())
+            val o = JSONObject(module.callAttr("probe_cf", skipBypass).toString())
             if (o.has("tls")) {
                 val tls = o.getBoolean("tls")
                 val bypass = o.getBoolean("bypass")

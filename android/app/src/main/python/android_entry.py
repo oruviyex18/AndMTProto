@@ -969,10 +969,11 @@ async def _large_works(hosts: List[str], secure: bool, timeout: float, bypass: A
 
 
 async def _probe_cf(domains: List[str], timeout: float,
-                    strategy: Any) -> Dict[str, bool]:
+                    strategy: Any, skip_bypass: bool = False) -> Dict[str, bool]:
     """Each way: the small check on `domains`, then the large one on the hosts
     that passed it. With the automatic strategy (`strategy` None), TLS with
-    the bypass and plain TLS come from _checked_strategies."""
+    the bypass and plain TLS come from _checked_strategies. `skip_bypass`:
+    TLS with the bypass isn't checked (and counts as failed)."""
     hosts = [f"kws2.{d}" for d in domains]
 
     async def way(secure: bool, bypass: Any) -> Tuple[bool, bool]:
@@ -980,7 +981,11 @@ async def _probe_cf(domains: List[str], timeout: float,
         answered = [h for h, ok in zip(hosts, oks) if ok]
         return bool(answered), await _large_works(answered, secure, timeout, bypass)
 
-    if strategy is not None:
+    if skip_bypass:
+        (tls, tls_full), (plain, plain_full) = await asyncio.gather(
+            way(True, False), way(False, False))
+        bypass = bypass_full = False
+    elif strategy is not None:
         (tls, tls_full), (bypass, bypass_full), (plain, plain_full) = await asyncio.gather(
             way(True, False), way(True, strategy), way(False, False))
     else:
@@ -999,7 +1004,7 @@ async def _probe_cf(domains: List[str], timeout: float,
             "tls_full": tls_full, "bypass_full": bypass_full, "plain_full": plain_full}
 
 
-def probe_cf(timeout: float = _PROBE_TIMEOUT_S) -> str:
+def probe_cf(skip_bypass: bool = False, timeout: float = _PROBE_TIMEOUT_S) -> str:
     """Whether Telegram answers through the CF proxy over plain TLS, over TLS
     with the bypass strategy, and without TLS (port 80).
 
@@ -1013,11 +1018,14 @@ def probe_cf(timeout: float = _PROBE_TIMEOUT_S) -> str:
     one connection, to Cloudflare itself) passed too.
     With the automatic strategy, "bypass" means some candidate got through,
     and the best one becomes the strategy in use.
+    `skip_bypass`: don't check TLS with the bypass ("bypass" false). Under the
+    root mode module the app never uses it, and its candidates' large checks
+    take about 40 s.
     """
     if not proxy_config.fallback_cfproxy:
         return json.dumps({})
     domains = _probe_domains(_PROBE_DOMAINS)
-    return json.dumps(asyncio.run(_probe_cf(domains, timeout, _probe_strategy)))
+    return json.dumps(asyncio.run(_probe_cf(domains, timeout, _probe_strategy, bool(skip_bypass))))
 
 
 _ROUTE_CHECK_DC = 2
