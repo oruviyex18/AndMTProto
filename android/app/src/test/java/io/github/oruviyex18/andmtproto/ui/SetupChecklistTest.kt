@@ -73,4 +73,18 @@ class SetupChecklistTest {
         // A fresh install gets every step.
         assertEquals(emptySet<SetupStep>(), earlierChoices(updated = false, startOnBoot = false))
     }
+
+    @Test
+    fun settingsOpenOnlyWhenAndroidShowedNoDialog() {
+        // First ask, the user refuses: Android will ask once more, so nothing opens.
+        assertFalse(settingsAfterRefusal(false, askedBefore = false, rationaleBefore = false, rationaleAfter = true))
+        // First ask, the dialog closed without an answer.
+        assertFalse(settingsAfterRefusal(false, askedBefore = false, rationaleBefore = false, rationaleAfter = false))
+        // Second "Don't allow": the user just answered.
+        assertFalse(settingsAfterRefusal(false, askedBefore = true, rationaleBefore = true, rationaleAfter = false))
+        // Denied for good: no dialog came up, so the settings page is the only way.
+        assertTrue(settingsAfterRefusal(false, askedBefore = true, rationaleBefore = false, rationaleAfter = false))
+        // Allowed: nothing to open.
+        assertFalse(settingsAfterRefusal(true, askedBefore = true, rationaleBefore = false, rationaleAfter = false))
+    }
 }

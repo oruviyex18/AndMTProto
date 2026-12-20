@@ -185,6 +185,7 @@ private fun rememberProxyStarter(): () -> Unit {
                 context, Manifest.permission.POST_NOTIFICATIONS
             ) != PackageManager.PERMISSION_GRANTED
             if (needsPermission) {
+                context.markNotificationsAsked() // for the setup checklist's notifications step
                 permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 ProxyService.start(context)

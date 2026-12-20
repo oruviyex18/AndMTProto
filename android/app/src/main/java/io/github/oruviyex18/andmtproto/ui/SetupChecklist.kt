@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import io.github.oruviyex18.andmtproto.App
 import io.github.oruviyex18.andmtproto.R
 
@@ -98,6 +99,27 @@ fun setupItems(f: SetupFacts): List<SetupItem> = buildList {
  */
 fun earlierChoices(updated: Boolean, startOnBoot: Boolean): Set<SetupStep> =
     if (updated && !startOnBoot) setOf(SetupStep.BOOT) else emptySet()
+
+/**
+ * After the notification permission came back refused: open the app's notification
+ * settings only when Android showed no dialog, i.e. it's denied for good. The
+ * rationale flag alone can't tell: it is false before a first ask, after a dialog
+ * closed without an answer, and after a second "Don't allow" as well as when no
+ * dialog shows. So the app must have asked before ([askedBefore]), and the flag must
+ * be false both before and after (true before means the user just answered).
+ */
+fun settingsAfterRefusal(granted: Boolean, askedBefore: Boolean, rationaleBefore: Boolean, rationaleAfter: Boolean) =
+    !granted && askedBefore && !rationaleBefore && !rationaleAfter
+
+private const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
+
+/** The app has asked for the notification permission before (the checklist or the start button). */
+internal fun Context.notificationsAsked(): Boolean =
+    getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean(KEY_NOTIFICATIONS_ASKED, false)
+
+internal fun Context.markNotificationsAsked() {
+    getSharedPreferences("ui", Context.MODE_PRIVATE).edit { putBoolean(KEY_NOTIFICATIONS_ASKED, true) }
+}
 
 /** What the user ticked or skipped by hand, and the actions the checklist needs from the screen. */
 class SetupActions(
@@ -187,18 +209,17 @@ fun SetupChecklist(startOnBoot: Boolean, actions: SetupActions) {
 private fun OpenStep(number: Int, title: String, item: SetupItem, miuiAutostart: Boolean?, actions: SetupActions) {
     val context = LocalContext.current
     // Android 13+ before the permission is granted: the system's one-tap dialog. Where
-    // Android no longer shows it (denied for good), the app's notification settings.
-    // The rationale flag is false both before a first ask and after a second "Don't
-    // allow"; read before and after, it tells "no dialog came up" from "the user just
-    // answered it", so a refusal is never followed by the settings page.
+    // Android no longer shows it (denied for good), the app's notification settings
+    // ([settingsAfterRefusal]); never right after the user refused or closed it.
     val prompt = item.step == SetupStep.NOTIFICATIONS && Build.VERSION.SDK_INT >= 33 &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
         PackageManager.PERMISSION_GRANTED
     fun rationale() = Build.VERSION.SDK_INT >= 33 && context.findActivity()
         ?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
     var rationaleBefore by rememberSaveable { mutableStateOf(false) }
+    var askedBefore by rememberSaveable { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted && !rationaleBefore && !rationale()) context.openNotificationSettings()
+        if (settingsAfterRefusal(granted, askedBefore, rationaleBefore, rationale())) context.openNotificationSettings()
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row {
@@ -211,6 +232,8 @@ private fun OpenStep(number: Int, title: String, item: SetupItem, miuiAutostart:
             Button(onClick = {
                 if (prompt) {
                     rationaleBefore = rationale()
+                    askedBefore = context.notificationsAsked()
+                    context.markNotificationsAsked()
                     permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 else stepAction(context, item.step, actions)
