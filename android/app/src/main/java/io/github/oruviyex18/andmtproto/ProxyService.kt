@@ -246,6 +246,9 @@ class ProxyService : Service() {
             pendingRootStrategy = rootWanted
             val why = if (rootRemembered != null) {
                 "which got plain TLS through on ${describeNetwork(startOn)} on ${day(remembered.atMillis)}"
+            } else if (remembered?.rootStrategy != null) {
+                "strategy ${remembered.rootStrategy + 1}, which worked on ${describeNetwork(startOn)}, " +
+                    "is set aside until reboot (nfqws didn't start with it)"
             } else {
                 "nothing is remembered for ${describeNetwork(startOn)}"
             }
