@@ -238,7 +238,8 @@ class ProxyService : Service() {
         // network left it on; the check once the core listens waits for the switch.
         // A check still running (its result restarted the core) is trying the
         // module's strategies itself, so it is left to it.
-        val rootRemembered = remembered?.rootStrategy?.takeIf { rootModule != null && it < rootModule.count }
+        val rootRemembered = remembered?.rootStrategy
+            ?.takeIf { rootModule != null && it < rootModule.count && it !in rootModule.setAside }
         val rootWanted = rootRemembered ?: 0
         if (rootModule != null && rootWanted != rootModule.index && cfCheckJob?.isActive != true) {
             RootModule.request(this, rootWanted)
@@ -509,6 +510,7 @@ class ProxyService : Service() {
         val tried = rootTried?.takeIf { it.network == on && now - it.since < ROOT_RETRY_MS }
             ?: RootTried(on, now).also { rootTried = it }
         tried.indexes += module.index
+        tried.indexes += module.setAside // nfqws wouldn't start with them this boot
         val next = nextRootStrategy(module.count, tried.indexes)
         if (next == null) {
             if (!tried.noted) {

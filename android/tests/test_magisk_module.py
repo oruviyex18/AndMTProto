@@ -168,3 +168,22 @@ def test_a_strategy_nfqws_refuses_is_set_aside_for_the_boot(tmp_path):
     # nfqws failing with the first is no reason to set it aside.
     assert lines == ["DROPPED", "0", "SAME", "FIRST"]
     assert (run / "bad").read_text().split() == ["1"]
+
+
+def test_windows_line_endings_dont_reach_nfqws(tmp_path):
+    out, _, _ = _sh(tmp_path, 'strategy_count; strategy | od -c',
+                    conf="# mine\r\n\r\n--dpi-desync=fake --dpi-desync-repeats=6\r\n")
+    lines = out.splitlines()
+    assert lines[0] == "1"
+    assert "\\r" not in "".join(lines[1:])
+
+
+def test_the_status_lists_the_strategies_set_aside(tmp_path):
+    import json
+    (tmp_path / "mod").mkdir()
+    (tmp_path / "mod" / "module.prop").write_text("version=x\n")
+    out, _, _ = _sh(tmp_path, 'BOOT_COUNT=1; setuidgid() { shift; "$@"; }; write_status running 1; '
+                              'cat "$APP_FILES/root_module.json"; echo 1 > "$BAD_FILE"; '
+                              'write_status running 1; cat "$APP_FILES/root_module.json"')
+    first, second = [json.loads(l) for l in out.splitlines() if l.startswith("{")]
+    assert first["bad"] == [] and second["bad"] == [1]

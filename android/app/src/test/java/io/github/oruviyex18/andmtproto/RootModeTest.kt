@@ -81,6 +81,9 @@ class RootModeTest {
         )
         // A module from before strategy lists: one strategy, the first.
         assertEquals(1, RootModule.parse(status(), bootCount = 6, bootS = 0)?.count)
+        // Strategies nfqws wouldn't start with this boot; numbers off the list are dropped.
+        val bad = two.replace(""""count":2""", """"count":2,"bad":[1,5]""")
+        assertEquals(setOf(1), RootModule.parse(bad, bootCount = 6, bootS = 0)?.setAside)
         // Nonsense from a broken write stays within the list.
         val odd = two.replace(""""index":1,"count":2""", """"index":7,"count":0""")
         assertEquals(RootModule.Status("1.12.0-android.10", "--dpi-desync=fake", 0, 1), RootModule.parse(odd, 6, 0))

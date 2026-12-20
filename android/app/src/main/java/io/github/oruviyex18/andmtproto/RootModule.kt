@@ -30,8 +30,18 @@ object RootModule {
      */
     private const val BOOT_SLACK_S = 120L
 
-    /** [index]: the strategy in use (0 = the first) of [count]; modules up to android.9 have one. */
-    data class Status(val version: String, val strategy: String, val index: Int = 0, val count: Int = 1)
+    /**
+     * [index]: the strategy in use (0 = the first) of [count]; modules up to android.9
+     * have one. [setAside]: strategies nfqws wouldn't start with this boot, which the
+     * module ignores requests for.
+     */
+    data class Status(
+        val version: String,
+        val strategy: String,
+        val index: Int = 0,
+        val count: Int = 1,
+        val setAside: Set<Int> = emptySet(),
+    )
 
     /** Asks the module for strategy [index] (0 = the first); it switches within about 5 s. */
     fun request(context: Context, index: Int) {
@@ -72,6 +82,10 @@ object RootModule {
             if (updated <= 0 || updated < bootS - BOOT_SLACK_S) return null
         }
         val count = o.optInt("count", 1).coerceAtLeast(1)
-        return Status(o.optString("version"), o.optString("strategy"), o.optInt("index", 0).coerceIn(0, count - 1), count)
+        val bad = o.optJSONArray("bad")
+        val setAside = (0 until (bad?.length() ?: 0)).map { bad!!.optInt(it, -1) }.filter { it in 0 until count }.toSet()
+        return Status(
+            o.optString("version"), o.optString("strategy"), o.optInt("index", 0).coerceIn(0, count - 1), count, setAside,
+        )
     }
 }

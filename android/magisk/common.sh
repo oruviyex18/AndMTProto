@@ -52,7 +52,8 @@ strategies() {
     local lines
     lines=$(grep -v '^[[:space:]]*#' "$CONF" 2>/dev/null | grep -v '^[[:space:]]*$')
     [ -n "$lines" ] || lines=$(grep -v '^[[:space:]]*#' "$MODDIR/strategy.conf" | grep -v '^[[:space:]]*$')
-    echo "$lines" | sed "s|@MODDIR@|$MODDIR|g"
+    # A file saved on Windows: a \r at the end of a line would reach nfqws.
+    echo "$lines" | tr -d '\r' | sed "s|@MODDIR@|$MODDIR|g"
 }
 
 strategy_count() {
@@ -83,6 +84,11 @@ requested_index() {
     [ "$want" -lt "$(strategy_count)" ] || return 0
     grep -qx "$want" "$BAD_FILE" 2>/dev/null && return 0
     echo "$want"
+}
+
+# The strategies set aside this boot, as "1,2" (digits only).
+set_aside() {
+    grep -x '[0-9][0-9]*' "$BAD_FILE" 2>/dev/null | sort -un | paste -sd, -
 }
 
 # nfqws didn't start with the strategy in use: unless it is the first, set it aside
@@ -172,10 +178,10 @@ rules_for() {
 write_status() {
     local dir="$APP_FILES" built="$RUN_DIR/status" label
     [ -d "$dir" ] || return 0
-    printf '{"module":"andmtproto-nfqws","version":"%s","state":"%s","strategy":"%s","index":%s,"count":%s,"updated":%s,"boot":%s}\n' \
+    printf '{"module":"andmtproto-nfqws","version":"%s","state":"%s","strategy":"%s","index":%s,"count":%s,"bad":[%s],"updated":%s,"boot":%s}\n' \
         "$(grep '^version=' "$MODDIR/module.prop" | cut -d= -f2)" "$1" \
         "$(strategy | sed 's/\\/\\\\/g; s/"/\\"/g; s|'"$MODDIR"'|@MODDIR@|g')" "$(strategy_index)" \
-        "$(strategy_count)" "$(date +%s)" "${BOOT_COUNT:-$(boot_count)}" > "$built" || return 0
+        "$(strategy_count)" "$(set_aside)" "$(date +%s)" "${BOOT_COUNT:-$(boot_count)}" > "$built" || return 0
     label=$(ls -Zd "$dir" | awk '{print $1}')
     setuidgid "$2" sh -c 'tmp="$1/.$2.tmp"; rm -f "$tmp"; cat > "$tmp" && chmod 600 "$tmp" &&
         { chcon "$3" "$tmp" 2>/dev/null; mv -f "$tmp" "$1/$2"; }' \
