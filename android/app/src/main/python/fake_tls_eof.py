@@ -25,7 +25,8 @@ _installed = False
 
 async def _read_tls_payload(self: "fake_tls.FakeTlsStream") -> bytes:
     """Upstream's method with the #1751 change: b'' only for a clean EOF
-    between records (or a record that isn't application data, as before)."""
+    between records (or a record that isn't application data, as before).
+    Also skips an empty application data record, which upstream returns as b''."""
     if self._read_left > 0:
         data = await self._reader.read(self._read_left)
         if not data:
@@ -50,6 +51,8 @@ async def _read_tls_payload(self: "fake_tls.FakeTlsStream") -> bytes:
 
         if rtype != TLS_RECORD_APPDATA:
             return b''
+        if rec_len == 0:
+            continue  # an empty record isn't the end of the stream (read(0) gives b'')
 
         data = await self._reader.read(min(rec_len, 65536))
         if not data and rec_len:

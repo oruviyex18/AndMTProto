@@ -61,6 +61,16 @@ def test_truncated_record_is_still_an_error(cut, partial, expected):
     asyncio.run(run())
 
 
+def test_an_empty_record_is_not_the_end():
+    async def run():
+        empty = struct.pack('>BHH', 0x17, 0x0303, 0)  # application data, no body
+        stream = _stream(wrap_tls_record(b'he') + empty + wrap_tls_record(b'llo'))
+        assert await stream.read(8) == b'he'
+        assert await stream.read(8) == b'llo'
+        assert await stream.read(8) == b''
+    asyncio.run(run())
+
+
 def test_partially_delivered_body():
     async def run():
         stream = _stream(wrap_tls_record(b'hello')[:-3])
