@@ -1,7 +1,8 @@
 #!/system/bin/sh
 # Magisk runs this at boot (late_start service, as root). It keeps nfqws and the
 # iptables rules in step with AndMTProto, and refreshes the status file the app
-# reads, until the module is disabled or removed in Magisk.
+# reads, until the module is disabled or removed in Magisk. Between rounds it
+# watches for the app asking for another strategy (see take_request).
 MODDIR=${0%/*}
 . "$MODDIR/common.sh"
 
@@ -12,12 +13,23 @@ until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 5; done
 BOOT_COUNT=$(boot_count)
 log "service started (boot $BOOT_COUNT)"
 
+# Sleeps up to $1 seconds, waking early when the app asks for another strategy.
+nap() {
+    local left=$1
+    while [ "$left" -gt 0 ]; do
+        sleep 5
+        left=$((left - 5))
+        new_request && return 0
+    done
+}
+
 while true; do
     if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
         stop_all
         log "module disabled or removed in Magisk; stopped"
         exit 0
     fi
+    take_request
     uid=$(app_uid)
     if [ -z "$uid" ]; then
         # AndMTProto isn't installed (or is being reinstalled): nothing to reshape.
@@ -32,6 +44,7 @@ while true; do
             log "nfqws started: $(strategy)"
         else
             log "nfqws failed to start"
+            drop_strategy && continue
             del_rules
             write_status failed "$uid"
             sleep 30
@@ -61,5 +74,5 @@ while true; do
         fi
     fi
     write_status running "$uid"
-    sleep 30
+    nap 30
 done

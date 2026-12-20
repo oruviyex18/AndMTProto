@@ -431,6 +431,26 @@ def test_probe_cf_tells_tls_block_from_dead_network(monkeypatch):
             for way, ok in (("tls", tls_ok), ("bypass", bypass_ok), ("plain", plain_ok)) if ok)
 
 
+def test_probe_cf_skips_the_bypass_under_the_root_module(monkeypatch):
+    """Under the root mode module the app never uses its own bypass: with
+    skip_bypass, even the automatic strategy's candidates aren't checked."""
+    monkeypatch.setattr(android_entry.proxy_config, "fallback_cfproxy", True)
+    monkeypatch.setattr(android_entry, "_probe_strategy", None)  # automatic
+    monkeypatch.setattr(android_entry.balancer, "domains", ["a.example"])
+    seen, large = [], []
+    monkeypatch.setattr(android_entry.RawWebSocket, "connect", _fake_connect(True, True, True, seen))
+    monkeypatch.setattr(android_entry, "_transfer_size", _fake_download(seen=large))
+
+    async def no_strategies(timeout):
+        raise AssertionError("the bypass strategies were checked")
+    monkeypatch.setattr(android_entry, "_checked_strategies", no_strategies)
+    assert json.loads(android_entry.probe_cf(True)) == {
+        "tls": True, "bypass": False, "plain": True,
+        "tls_full": True, "bypass_full": False, "plain_full": True}
+    assert sorted(way for _, way in seen) == ["plain", "tls"]
+    assert sorted(way for _, way in large) == ["plain", "tls"]
+
+
 def test_probe_cf_needs_an_answer_not_just_an_open_websocket(monkeypatch):
     """Beeline LTE, 18 Nov 2026: over the TLS split the CF proxy's WebSocket
     opened but no data came back. That counts as blocked."""

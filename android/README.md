@@ -14,11 +14,14 @@ listens on `127.0.0.1:1443`, and the Telegram app connects to it as an MTProto p
 | `app/src/main/python/cf_outcomes.py` | Counts the core's Cloudflare attempts and why they fail, for the automatic CF recheck and the app's reasons line. |
 | `app/src/main/python/cf_dns.py` | Resolves the Cloudflare hosts: DNS over HTTPS when the system's DNS fails (or always), or one chosen Cloudflare IP; IPv4 addresses first. |
 | `app/src/main/python/h2_rotate.py` | Moves the core's CF HTTP/2 media connections to a fresh connection before Cloudflare's GOAWAY after 10,000 requests cuts their requests. |
+| `app/src/main/python/dc_health.py` | Which way each Telegram data center was reached in the last 10 minutes, for the main screen, the report and the log. |
+| `app/src/main/python/fake_tls_eof.py`, `app/src/main/python/listener_restore.py` | Backports of upstream fixes not merged yet (Flowseal/tg-ws-proxy#1751, #1750); remove once upstream has them. |
 | `app/src/main/python/log_repeats.py` | Writes a run of log lines that differ only by the client's port once, plus how many more there were. |
 | `app/src/main/python/tls_bypass.py` | TLS-blocking bypass for the core's connections to CF and Telegram. |
 | `app/src/main/java/.../ProxyCore.kt` | Kotlin → Python calls. |
 | `app/src/main/java/.../ProxyService.kt` | Foreground service that owns the proxy thread, with notification actions. |
 | `app/src/main/java/.../MainActivity.kt` | Compose screen: status, start/stop, Telegram link, settings, logs. |
+| `app/src/main/java/.../NetworkMemory.kt` | The CF connection (and root mode strategy) that worked on each network, kept by a hash of the network. |
 | `app/src/main/java/.../ProxySettings.kt` | Settings, stored with the same JSON keys as the desktop tray config. |
 | `app/src/main/java/.../ProxyTileService.kt` | Quick Settings tile that shows and toggles the proxy. |
 | `app/src/main/java/.../BootReceiver.kt` | Starts the proxy after boot when "Start on boot" is on. |
@@ -27,7 +30,7 @@ listens on `127.0.0.1:1443`, and the Telegram app connects to it as an MTProto p
 | `app/requirements.txt` | Python packages for the core, shared by Chaquopy and CI. |
 | `gradle/libs.versions.toml` | Versions of Gradle plugins and Android libraries. |
 | `tests/test_android_entry.py` | Desktop pytest for the adapter against the real `proxy/`. |
-| `tests/test_ws_pool_control.py`, `tests/test_cf_outcomes.py`, `tests/test_cf_dns.py`, `tests/test_h2_rotate.py`, `tests/test_log_repeats.py`, `tests/test_tls_bypass.py` | Desktop pytest for the modules above. |
+| `tests/test_ws_pool_control.py`, `tests/test_cf_outcomes.py`, `tests/test_cf_dns.py`, `tests/test_h2_rotate.py`, `tests/test_log_repeats.py`, `tests/test_tls_bypass.py`, `tests/test_dc_health.py`, `tests/test_upstream_backports.py` | Desktop pytest for the modules above. |
 | `tests/core_helpers.py` | Helpers for the tests that start the real core. |
 | `cf-worker/worker.js`, `docs/cf-worker-*.md` | Our Cloudflare Worker (relays only to Telegram's networks) and its setup guide, linked from the app. Tests: `node --test android/cf-worker/worker.test.mjs`. |
 
