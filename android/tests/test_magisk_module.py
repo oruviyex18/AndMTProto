@@ -187,3 +187,33 @@ def test_the_status_lists_the_strategies_set_aside(tmp_path):
                               'write_status running 1; cat "$APP_FILES/root_module.json"')
     first, second = [json.loads(l) for l in out.splitlines() if l.startswith("{")]
     assert first["bad"] == [] and second["bad"] == [1]
+
+
+def test_a_request_with_leading_zeros_is_the_plain_number(tmp_path):
+    files = tmp_path / "files"
+    files.mkdir()
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "bad").write_text("1\n")
+    for asked, taken in (("01", ""), ("00", "0"), ("0", "0")):
+        (files / "root_strategy").write_text(asked)
+        out, _, _ = _sh(tmp_path, 'requested_index')
+        assert out == taken, asked
+
+
+def test_stopping_nfqws_waits_until_it_has_gone(tmp_path):
+    # A stand-in that takes a moment to exit after SIGTERM, like nfqws unbinding its
+    # queue. The test's stop_nfqws stub is replaced by the real one, in the test's folder.
+    common = (bmm.MODULE_DIR / "common.sh").as_posix()
+    script = (f'R="$RUN_DIR"; . "{common}"; RUN_DIR="$R"; PIDFILE="$R/nfqws.pid"; '
+              'sh -c "trap \'sleep 1; exit 0\' TERM; while :; do sleep 0.1; done" </dev/null >/dev/null 2>&1 & '
+              'pid=$!; echo $pid > "$PIDFILE"; sleep 0.3; stop_nfqws; '
+              'kill -0 $pid 2>/dev/null && echo ALIVE || echo GONE; kill -9 $pid 2>/dev/null; true')
+    out, _, _ = _sh(tmp_path, script)
+    assert out.splitlines()[-1] == "GONE"
+
+
+def test_the_action_button_starts_the_list_afresh():
+    action = (bmm.MODULE_DIR / "action.sh").read_text(encoding="utf-8")
+    reset = action.index('rm -f "$INDEX_FILE" "$BAD_FILE"')
+    assert reset < action.index("stop_nfqws")

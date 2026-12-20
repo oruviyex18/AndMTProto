@@ -81,6 +81,8 @@ requested_index() {
     local want
     want=$(head -c 8 "$APP_FILES/$REQUEST_NAME" 2>/dev/null | tr -d '[:space:]')
     case "$want" in ''|*[!0-9]*) return 0 ;; esac
+    want=$(echo "$want" | sed 's/^0*//')  # "01" is 1, as the list of set-aside ones has it
+    want=${want:-0}
     [ "$want" -lt "$(strategy_count)" ] || return 0
     grep -qx "$want" "$BAD_FILE" 2>/dev/null && return 0
     echo "$want"
@@ -132,8 +134,19 @@ start_nfqws() {
     "$MODDIR/bin/nfqws" --qnum=$QNUM --daemon --pidfile="$PIDFILE" $(strategy) >> "$RUN_DIR/log" 2>&1
 }
 
+# Stops nfqws and waits (up to 5 s) until it has gone: one started at once while
+# the old one still holds the queue can't bind it and exits.
 stop_nfqws() {
-    nfqws_running && kill "$(cat "$PIDFILE")" 2>/dev/null
+    local pid n=0
+    pid=$(cat "$PIDFILE" 2>/dev/null)
+    if nfqws_running; then
+        kill "$pid" 2>/dev/null
+        while kill -0 "$pid" 2>/dev/null && [ $n -lt 25 ]; do
+            sleep 0.2
+            n=$((n + 1))
+        done
+        kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+    fi
     rm -f "$PIDFILE"
 }
 
