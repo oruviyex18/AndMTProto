@@ -47,10 +47,11 @@ AndMTProto прошёл проверку Google Play Защиты. Если Andr
 Когда в заголовке Telegram вместо «Соединение…» снова появится «Telegram», всё работает.
 
 ### 3. Работа в фоне
-Чтобы система не останавливала прокси:
-- Нажмите **Разрешить работу в фоне** в AndMTProto. В открывшемся списке найдите AndMTProto и отключите для него оптимизацию батареи (названия пунктов зависят от телефона).
-- **Xiaomi, Redmi, POCO (MIUI / HyperOS):** нажмите **Разрешить работу в фоне**, выберите AndMTProto → «Контроль фоновой активности» → «Нет ограничений». Затем нажмите **Открыть настройки автозапуска** и включите автозапуск для AndMTProto.
-- **Запускать при включении телефона** включено по умолчанию — прокси запустится сам после перезагрузки (после первой разблокировки). Отключается в настройках.
+Чтобы система не останавливала прокси, пройдите шаги карточки **«Настройте телефон для работы в фоне»** на главном экране. Кнопка шага открывает нужный экран настроек; когда вы вернётесь в AndMTProto, выполненный шаг отметится сам. Когда всё готово, карточка исчезнет.
+- **Работа в фоне** — отключите для AndMTProto оптимизацию батареи (названия пунктов зависят от телефона). На Xiaomi, Redmi, POCO: AndMTProto → «Контроль фоновой активности» → «Нет ограничений».
+- **Автозапуск** — на Xiaomi, Huawei, Honor, OPPO / realme / OnePlus и Vivo включите автозапуск для AndMTProto. Где приложение не может проверить это само, нажмите «Готово».
+- **Запуск при включении** — прокси запустится сам после перезагрузки (после первой разблокировки). Включено по умолчанию.
+- **Уведомления** — в уведомлении видно, что прокси работает, и через него приходят новости о новых версиях.
 - По желанию добавьте плитку **AndMTProto** в шторку быстрых настроек (карандаш «Изменить» в шторке) — ею можно включать и выключать прокси.
 
 > ⚠️ Пока Telegram настроен на этот прокси, он работает только при запущенном AndMTProto. Если вы выключили прокси, отключите его и в Telegram: **Данные и память** → **Настройки прокси**.
@@ -79,7 +80,7 @@ SHA-256 сертификата подписи: `14:03:0C:3F:EE:D9:4B:9F:5F:21:CF
 
 **Install:** Android 7.0+, 64-bit ARM or x86_64. The app has passed Google Play Protect's review; if Android still warns it isn't from Google Play, tap **More details** → **Install anyway**. The app checks for a new version once a day and shows a notification (can be turned off in the settings); so does **Update the app** at the bottom of the main screen. **Download** on the new-version card opens the APK in the browser; open the downloaded file and tap "Update". For automatic updates, add AndMTProto to [Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.oruviyex18.andmtproto%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Foruviyex18%2FAndMTProto%22%2C%22author%22%3A%22oruviyex18%22%2C%22name%22%3A%22AndMTProto%22%2C%22additionalSettings%22%3A%22%7B%5C%22versionExtractionRegEx%5C%22%3A%5C%22%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B-android%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%22%5C%22%7D%22%7D). From 1.11.2-android.2 or newer, install over it (settings are kept). The APK's checksum is in `SHA256SUMS` under **Assets**; download it only from here, as look-alike "TG WS Proxy fix" repositories aren't part of the project. From 1.11.2-android.1 or a self-built debug APK, uninstall first (different signing key). `AndMTProto-root-android-v{{VERSION}}.zip` isn't the app: it's an optional Magisk module for rooted phones that lets AndMTProto reach the CF proxy over TLS where the provider blocks it ([root mode](https://github.com/oruviyex18/AndMTProto/blob/main/android/docs/root-mode-en.md)).
 
-**Set up:** tap the big start button, then **Open in Telegram** → **Connect proxy**. Manually: Telegram → Settings → Data and Storage → Proxy Settings → Add Proxy → MTProto, server `127.0.0.1`, port `1443`, key from **Copy link**. Tap **Allow background work** and turn optimisation off for AndMTProto; on Xiaomi pick AndMTProto → background activity control → No restrictions, and enable Autostart. **Start on boot** is on by default; optional: the Quick Settings tile.
+**Set up:** tap the big start button, then **Open in Telegram** → **Connect proxy**. Manually: Telegram → Settings → Data and Storage → Proxy Settings → Add Proxy → MTProto, server `127.0.0.1`, port `1443`, key from **Copy link**. Then follow the **Set up the phone for background work** card on the main screen: each step's button opens the right settings screen and the step ticks itself when you come back (battery optimisation off; on Xiaomi background activity control → No restrictions; Autostart on Xiaomi, Huawei, Honor, OPPO/realme/OnePlus and Vivo; Start on boot, on by default; notifications). Optional: the Quick Settings tile.
 
 **Known issues:** DC 1, 3 and 5 may time out through the shared CF proxy; your own CF Worker or domain fixes this.
 
