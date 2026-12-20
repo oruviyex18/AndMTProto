@@ -29,7 +29,7 @@ while true; do
         log "module disabled or removed in Magisk; stopped"
         exit 0
     fi
-    new_request && take_request
+    take_request
     uid=$(app_uid)
     if [ -z "$uid" ]; then
         # AndMTProto isn't installed (or is being reinstalled): nothing to reshape.

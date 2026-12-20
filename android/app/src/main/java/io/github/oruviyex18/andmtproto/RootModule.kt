@@ -82,8 +82,8 @@ object RootModule {
             if (updated <= 0 || updated < bootS - BOOT_SLACK_S) return null
         }
         val count = o.optInt("count", 1).coerceAtLeast(1)
-        val bad = o.optJSONArray("bad")
-        val setAside = (0 until (bad?.length() ?: 0)).map { bad!!.optInt(it, -1) }.filter { it in 0 until count }.toSet()
+        val setAside = o.optJSONArray("bad")?.let { a -> (0 until a.length()).map { a.optInt(it, -1) } }
+            .orEmpty().filter { it in 0 until count }.toSet()
         return Status(
             o.optString("version"), o.optString("strategy"), o.optInt("index", 0).coerceIn(0, count - 1), count, setAside,
         )

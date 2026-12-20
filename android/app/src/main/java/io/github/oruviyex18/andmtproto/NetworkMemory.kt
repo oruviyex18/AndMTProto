@@ -50,8 +50,6 @@ internal class NetworkMemory(context: Context) {
         }
     }
 
-    fun forget(key: String) = prefs.edit { remove(key) }
-
     companion object {
         const val MAX_NETWORKS = 30
         const val KEEP_MS = 30L * 24 * 60 * 60_000

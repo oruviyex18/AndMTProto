@@ -111,11 +111,12 @@ new_request() {
     [ -n "$want" ] && [ "$want" != "$(strategy_index)" ]
 }
 
-# Takes the strategy the app asked for: nfqws restarts with it in the service's loop.
+# Takes the strategy the app asked for, if it is another one: nfqws restarts with
+# it in the service's loop.
 take_request() {
     local want
     want=$(requested_index)
-    [ -n "$want" ] || return 0
+    [ -n "$want" ] && [ "$want" != "$(strategy_index)" ] || return 0
     echo "$want" > "$INDEX_FILE"
     stop_nfqws
     log "the app asked for strategy $((want + 1)) of $(strategy_count)"

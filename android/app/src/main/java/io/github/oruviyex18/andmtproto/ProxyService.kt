@@ -224,14 +224,12 @@ class ProxyService : Service() {
             rootMode = rootModule != null,
         )
         var rememberedNote: String? = null
-        if (remembered != null) {
-            if (remembered.transport != base.cfTransport) {
-                rememberedNote = "Starting with ${label(remembered.transport)}, which worked on " +
-                    "${describeNetwork(startOn)} on ${day(remembered.atMillis)} (was ${label(base.cfTransport)})"
-                base = base.withCurrentCfTransport(remembered.transport)
-                settings = base
-                SettingsStore(this).save(base)
-            }
+        if (remembered != null && remembered.transport != base.cfTransport) {
+            rememberedNote = "Starting with ${label(remembered.transport)}, which worked on " +
+                "${describeNetwork(startOn)} on ${day(remembered.atMillis)} (was ${label(base.cfTransport)})"
+            base = base.withCurrentCfTransport(remembered.transport)
+            settings = base
+            SettingsStore(this).save(base)
         }
         // The root mode module's strategy that got plain TLS through here last time,
         // else its first (the one tested on most networks), not whichever another
