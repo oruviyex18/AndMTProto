@@ -1,7 +1,6 @@
 package io.github.oruviyex18.andmtproto.ui
 
 import android.app.Application
-import android.content.Context
 import android.content.SharedPreferences
 import androidx.annotation.StringRes
 import androidx.core.content.edit
@@ -24,7 +23,7 @@ import kotlinx.coroutines.launch
 /** Saved settings, the draft being edited, and the proxy status for the screens. */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
-    private val uiPrefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    private val uiPrefs = app.uiPrefs()
 
     private val _saved = MutableStateFlow(store.load())
     private val _draft = MutableStateFlow(SettingsDraft(_saved.value))
@@ -190,6 +189,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             earlierChoices(updated, _saved.value.startOnBoot).forEach { putBoolean(setupKey(it), true) }
             putBoolean(KEY_SETUP_SEEDED, true)
         }
+        // Earlier versions asked for notifications at the first Start without noting it.
+        if (updated) app.markNotificationsAsked()
     }
 
     /**

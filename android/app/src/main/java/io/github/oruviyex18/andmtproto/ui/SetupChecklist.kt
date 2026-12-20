@@ -3,6 +3,7 @@ package io.github.oruviyex18.andmtproto.ui
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -113,13 +114,20 @@ fun settingsAfterRefusal(granted: Boolean, askedBefore: Boolean, rationaleBefore
 
 private const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
 
-/** The app has asked for the notification permission before (the checklist or the start button). */
-internal fun Context.notificationsAsked(): Boolean =
-    getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean(KEY_NOTIFICATIONS_ASKED, false)
+/**
+ * The app has asked for the notification permission before: the checklist or the start
+ * button since this version, and on an update every earlier version's start button
+ * ([MainViewModel] sets it once then), so a permission denied for good before the
+ * update opens the settings at the first tap.
+ */
+internal fun Context.notificationsAsked(): Boolean = uiPrefs().getBoolean(KEY_NOTIFICATIONS_ASKED, false)
 
 internal fun Context.markNotificationsAsked() {
-    getSharedPreferences("ui", Context.MODE_PRIVATE).edit { putBoolean(KEY_NOTIFICATIONS_ASKED, true) }
+    uiPrefs().edit { putBoolean(KEY_NOTIFICATIONS_ASKED, true) }
 }
+
+/** The app's small UI flags file, shared by the main screen and the checklist. */
+internal fun Context.uiPrefs(): SharedPreferences = getSharedPreferences("ui", Context.MODE_PRIVATE)
 
 /** What the user ticked or skipped by hand, and the actions the checklist needs from the screen. */
 class SetupActions(
