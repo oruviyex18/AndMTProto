@@ -85,6 +85,15 @@ fun setupItems(f: SetupFacts): List<SetupItem> = buildList {
     add(SetupItem(SetupStep.NOTIFICATIONS, f.notifications || f.notificationsSkipped, skip = true))
 }
 
+/**
+ * Steps to count as "Not needed" once, on the first start after an update to the
+ * checklist. Only Start on boot: the earlier version had its own switch, so off was
+ * the user's choice. Notifications that are off are no such choice on Android 13+,
+ * where the app asks only at the first Start, so they stay an open step.
+ */
+fun earlierChoices(updated: Boolean, startOnBoot: Boolean): Set<SetupStep> =
+    if (updated && !startOnBoot) setOf(SetupStep.BOOT) else emptySet()
+
 /** What the user ticked or skipped by hand, and the actions the checklist needs from the screen. */
 class SetupActions(
     val backgroundConfirmed: Boolean,

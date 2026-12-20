@@ -8,6 +8,7 @@ import android.net.wifi.WifiInfo
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationManagerCompat
+import io.github.oruviyex18.andmtproto.ui.proxyNotificationShown
 import java.net.Inet4Address
 import java.net.Inet6Address
 
@@ -21,11 +22,16 @@ import java.net.Inet6Address
 internal fun Context.deviceSummary(): String {
     val power = getSystemService(PowerManager::class.java)
     val unrestricted = power?.isIgnoringBatteryOptimizations(packageName) == true
-    val notifications = NotificationManagerCompat.from(this).areNotificationsEnabled()
+    // As the setup checklist reads it: the app's notifications, and the proxy's channel.
+    val notifications = when {
+        !NotificationManagerCompat.from(this).areNotificationsEnabled() -> "off"
+        !proxyNotificationShown() -> "on, but the proxy's notification off"
+        else -> "on"
+    }
     return "App ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}); " +
         "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), " +
         "build ${buildText(Build.VERSION.INCREMENTAL)}; battery optimisation ${if (unrestricted) "off" else "on"}, " +
-        "notifications ${if (notifications) "on" else "off"}"
+        "notifications $notifications"
 }
 
 /**

@@ -65,4 +65,12 @@ class SetupChecklistTest {
         val all = nothingSet.copy(batteryExempt = true, startOnBoot = true, notifications = true)
         assertTrue(setupItems(all).all { it.done })
     }
+
+    @Test
+    fun anUpdateKeepsOnlyStartOnBootOff() {
+        assertEquals(setOf(SetupStep.BOOT), earlierChoices(updated = true, startOnBoot = false))
+        assertEquals(emptySet<SetupStep>(), earlierChoices(updated = true, startOnBoot = true))
+        // A fresh install gets every step.
+        assertEquals(emptySet<SetupStep>(), earlierChoices(updated = false, startOnBoot = false))
+    }
 }

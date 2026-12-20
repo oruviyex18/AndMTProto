@@ -176,10 +176,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Once, on the first start after an update to the checklist: Start on boot off or
-     * notifications off were the user's own choice in the earlier version (it never
-     * asked about them), so they count as "Not needed" rather than as open steps.
-     * A fresh install has no earlier choices and gets the steps.
+     * Once, on the first start after an update to the checklist: the earlier version's
+     * choices ([earlierChoices]) count as "Not needed". A fresh install gets every step.
      */
     private fun keepEarlierChoices(app: Application) {
         if (uiPrefs.getBoolean(KEY_SETUP_SEEDED, false)) return
@@ -189,8 +187,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             false
         }
         uiPrefs.edit {
-            if (updated && !_saved.value.startOnBoot) putBoolean(setupKey(SetupStep.BOOT), true)
-            if (updated && !app.proxyNotificationShown()) putBoolean(setupKey(SetupStep.NOTIFICATIONS), true)
+            earlierChoices(updated, _saved.value.startOnBoot).forEach { putBoolean(setupKey(it), true) }
             putBoolean(KEY_SETUP_SEEDED, true)
         }
     }
