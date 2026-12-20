@@ -186,15 +186,19 @@ fun SetupChecklist(startOnBoot: Boolean, actions: SetupActions) {
 @Composable
 private fun OpenStep(number: Int, title: String, item: SetupItem, miuiAutostart: Boolean?, actions: SetupActions) {
     val context = LocalContext.current
-    // Android 13+ before the permission is granted: the system's one-tap dialog. Once it
-    // no longer shows (denied for good), the app's notification settings instead.
+    // Android 13+ before the permission is granted: the system's one-tap dialog. Where
+    // Android no longer shows it (denied for good), the app's notification settings.
+    // The rationale flag is false both before a first ask and after a second "Don't
+    // allow"; read before and after, it tells "no dialog came up" from "the user just
+    // answered it", so a refusal is never followed by the settings page.
     val prompt = item.step == SetupStep.NOTIFICATIONS && Build.VERSION.SDK_INT >= 33 &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
         PackageManager.PERMISSION_GRANTED
+    fun rationale() = Build.VERSION.SDK_INT >= 33 && context.findActivity()
+        ?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+    var rationaleBefore by rememberSaveable { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val canAskAgain = Build.VERSION.SDK_INT >= 33 && context.findActivity()
-            ?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
-        if (!granted && !canAskAgain) context.openNotificationSettings()
+        if (!granted && !rationaleBefore && !rationale()) context.openNotificationSettings()
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row {
@@ -205,7 +209,10 @@ private fun OpenStep(number: Int, title: String, item: SetupItem, miuiAutostart:
         Text(stringResource(stepHint(item.step, miuiAutostart)), style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
-                if (prompt) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (prompt) {
+                    rationaleBefore = rationale()
+                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
                 else stepAction(context, item.step, actions)
             }) {
                 Text(stringResource(if (prompt) R.string.setup_notifications_allow else stepButton(item.step)))

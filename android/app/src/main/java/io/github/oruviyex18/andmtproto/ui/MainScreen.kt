@@ -20,6 +20,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,6 +67,11 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     val saved by vm.saved.collectAsStateWithLifecycle()
     val setupDone by vm.setupDone.collectAsStateWithLifecycle()
     val startProxy = rememberProxyStarter()
+    // Movable: when Telegram links and the card moves up, it keeps its open step and
+    // a permission dialog's answer.
+    val setupChecklist = remember {
+        movableContentOf { startOnBoot: Boolean, actions: SetupActions -> SetupChecklist(startOnBoot, actions) }
+    }
     var logShown by rememberSaveable { mutableStateOf(false) }
     var routesShown by rememberSaveable { mutableStateOf(false) }
 
@@ -116,23 +122,18 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                     if (check.chosen == null) CfNothingWorksCard() else if (check.cutOff) CfCutOffCard()
                 }
             }
-            val setupChecklist: @Composable () -> Unit = {
-                SetupChecklist(
-                    startOnBoot = saved.startOnBoot,
-                    actions = SetupActions(
-                        backgroundConfirmed = SetupStep.BACKGROUND in setupDone,
-                        autostartConfirmed = SetupStep.AUTOSTART in setupDone,
-                        bootSkipped = SetupStep.BOOT in setupDone,
-                        notificationsSkipped = SetupStep.NOTIFICATIONS in setupDone,
-                        confirm = vm::markSetupDone,
-                        skip = vm::markSetupDone,
-                        turnOnBoot = vm::turnOnStartOnBoot,
-                    ),
-                )
-            }
+            val setupActions = SetupActions(
+                backgroundConfirmed = SetupStep.BACKGROUND in setupDone,
+                autostartConfirmed = SetupStep.AUTOSTART in setupDone,
+                bootSkipped = SetupStep.BOOT in setupDone,
+                notificationsSkipped = SetupStep.NOTIFICATIONS in setupDone,
+                confirm = vm::markSetupDone,
+                skip = vm::markSetupDone,
+                turnOnBoot = vm::turnOnStartOnBoot,
+            )
             // Connecting Telegram comes first: until it's linked the checklist goes below
             // its card, afterwards above it, so it shows on the first screen.
-            if (linked) setupChecklist()
+            if (linked) setupChecklist(saved.startOnBoot, setupActions)
             if (status.state == ProxyState.RUNNING) {
                 TelegramCard(
                     state = telegramCardState(linked, status.badRecent),
@@ -140,7 +141,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                     onCopy = { vm.link()?.let { context.copyToClipboard(it, sensitive = true) } },
                 )
             }
-            if (!linked) setupChecklist()
+            if (!linked) setupChecklist(saved.startOnBoot, setupActions)
             if (status.state == ProxyState.RUNNING) {
                 TextButton(onClick = { routesShown = true }) { Text(stringResource(R.string.route_check_open)) }
             }
