@@ -116,19 +116,23 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                     if (check.chosen == null) CfNothingWorksCard() else if (check.cutOff) CfCutOffCard()
                 }
             }
-            // Above the Telegram card, so it shows on the first screen while steps are open.
-            SetupChecklist(
-                startOnBoot = saved.startOnBoot,
-                actions = SetupActions(
-                    backgroundConfirmed = SetupStep.BACKGROUND in setupDone,
-                    autostartConfirmed = SetupStep.AUTOSTART in setupDone,
-                    bootSkipped = SetupStep.BOOT in setupDone,
-                    notificationsSkipped = SetupStep.NOTIFICATIONS in setupDone,
-                    confirm = vm::markSetupDone,
-                    skip = vm::markSetupDone,
-                    turnOnBoot = vm::turnOnStartOnBoot,
-                ),
-            )
+            val setupChecklist: @Composable () -> Unit = {
+                SetupChecklist(
+                    startOnBoot = saved.startOnBoot,
+                    actions = SetupActions(
+                        backgroundConfirmed = SetupStep.BACKGROUND in setupDone,
+                        autostartConfirmed = SetupStep.AUTOSTART in setupDone,
+                        bootSkipped = SetupStep.BOOT in setupDone,
+                        notificationsSkipped = SetupStep.NOTIFICATIONS in setupDone,
+                        confirm = vm::markSetupDone,
+                        skip = vm::markSetupDone,
+                        turnOnBoot = vm::turnOnStartOnBoot,
+                    ),
+                )
+            }
+            // Connecting Telegram comes first: until it's linked the checklist goes below
+            // its card, afterwards above it, so it shows on the first screen.
+            if (linked) setupChecklist()
             if (status.state == ProxyState.RUNNING) {
                 TelegramCard(
                     state = telegramCardState(linked, status.badRecent),
@@ -136,6 +140,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                     onCopy = { vm.link()?.let { context.copyToClipboard(it, sensitive = true) } },
                 )
             }
+            if (!linked) setupChecklist()
             if (status.state == ProxyState.RUNNING) {
                 TextButton(onClick = { routesShown = true }) { Text(stringResource(R.string.route_check_open)) }
             }

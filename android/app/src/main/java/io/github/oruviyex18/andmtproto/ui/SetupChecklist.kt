@@ -1,11 +1,15 @@
 package io.github.oruviyex18.andmtproto.ui
 
+import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.github.oruviyex18.andmtproto.App
 import io.github.oruviyex18.andmtproto.R
 
@@ -181,6 +186,16 @@ fun SetupChecklist(startOnBoot: Boolean, actions: SetupActions) {
 @Composable
 private fun OpenStep(number: Int, title: String, item: SetupItem, miuiAutostart: Boolean?, actions: SetupActions) {
     val context = LocalContext.current
+    // Android 13+ before the permission is granted: the system's one-tap dialog. Once it
+    // no longer shows (denied for good), the app's notification settings instead.
+    val prompt = item.step == SetupStep.NOTIFICATIONS && Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val canAskAgain = Build.VERSION.SDK_INT >= 33 && context.findActivity()
+            ?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+        if (!granted && !canAskAgain) context.openNotificationSettings()
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row {
             Text("$number.", style = MaterialTheme.typography.titleSmall)
@@ -189,8 +204,11 @@ private fun OpenStep(number: Int, title: String, item: SetupItem, miuiAutostart:
         }
         Text(stringResource(stepHint(item.step, miuiAutostart)), style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { stepAction(context, item.step, actions) }) {
-                Text(stringResource(stepButton(item.step)))
+            Button(onClick = {
+                if (prompt) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else stepAction(context, item.step, actions)
+            }) {
+                Text(stringResource(if (prompt) R.string.setup_notifications_allow else stepButton(item.step)))
             }
             if (item.confirm) TextButton(onClick = { actions.confirm(item.step) }) { Text(stringResource(R.string.card_done)) }
             if (item.skip) TextButton(onClick = { actions.skip(item.step) }) { Text(stringResource(R.string.setup_skip)) }

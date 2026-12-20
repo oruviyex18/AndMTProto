@@ -254,6 +254,7 @@
     <string name="setup_boot_hint">The proxy starts by itself when the phone is switched on, so Telegram works without opening AndMTProto first.</string>
     <string name="setup_boot_button">Turn on</string>
     <string name="setup_notifications_title">Notifications</string>
-    <string name="setup_notifications_hint">The notification shows that the proxy is on, and AndMTProto uses notifications to tell you about a new version. Turn notifications on for AndMTProto in the settings that open.</string>
+    <string name="setup_notifications_hint">The notification shows that the proxy is on, and AndMTProto uses notifications to tell you about a new version. Tap the button below and allow notifications for AndMTProto.</string>
     <string name="setup_notifications_button">Open notification settings</string>
+    <string name="setup_notifications_allow">Allow notifications</string>
 </resources>
