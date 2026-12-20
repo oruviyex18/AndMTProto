@@ -174,3 +174,17 @@ def test_status_reports_dcs(tmp_path):
         assert json.loads(android_entry.status())["dcs"]["2"]["way"] == "ws"
     finally:
         android_entry.stop()
+
+
+def test_a_dc_that_fails_now_shows_as_failing(clock):
+    dc_health.record(5, dc_health.CF, clock[0])
+    for _ in range(dc_health.FAILING_AFTER - 1):
+        clock[0] += 20
+        dc_health.record(5, None, clock[0])
+    assert dc_health.status()["5"]["way"] == "cf"  # one success, then two failures
+    clock[0] += 20
+    dc_health.record(5, None, clock[0])
+    assert dc_health.status()["5"] == {"way": None, "ok": 1, "failed": dc_health.FAILING_AFTER}
+    clock[0] += 20
+    dc_health.record(5, dc_health.CF, clock[0])
+    assert dc_health.status()["5"]["way"] == "cf"  # back

@@ -36,6 +36,9 @@ FAILED_AFTER_S = 10.0
 _KEEP = 200  # outcomes kept per DC
 # A connection that keeps getting data counts again this often.
 MARK_EVERY_S = 60.0
+# A DC whose latest connections all failed counts as failing, whatever worked
+# earlier in the window.
+FAILING_AFTER = 3
 
 WS, CF, WORKER, TCP = "ws", "cf", "worker", "tcp"
 
@@ -169,7 +172,8 @@ def reset() -> None:
 def status(now: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
     """{"2": {"way": "ws", "ok": 12, "failed": 0}, "5": {"way": None, "ok": 0,
     "failed": 3}, ...} for the DCs Telegram used in the last WINDOW_S: "way"
-    is the way of the latest connection that got data, None if none did."""
+    is the way of the latest connection that got data, None if none did or
+    the latest FAILING_AFTER all failed."""
     now = time.monotonic() if now is None else now
     result: Dict[str, Dict[str, Any]] = {}
     with _lock:
@@ -178,7 +182,9 @@ def status(now: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
             if not recent:
                 continue
             ok = [w for w in recent if w is not None]
-            result[str(dc)] = {"way": ok[-1] if ok else None, "ok": len(ok),
+            failing = len(recent) >= FAILING_AFTER and all(
+                w is None for w in recent[-FAILING_AFTER:])
+            result[str(dc)] = {"way": ok[-1] if ok and not failing else None, "ok": len(ok),
                                "failed": len(recent) - len(ok)}
     return result
 

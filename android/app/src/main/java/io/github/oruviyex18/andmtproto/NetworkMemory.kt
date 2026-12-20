@@ -112,7 +112,7 @@ internal fun startWay(
  * A key for [network] that stays the same when the phone comes back to it, or
  * null if there's too little to tell it apart. Mobile data: the carrier's network
  * code (MCC+MNC) and roaming. Wi-Fi and the rest: the local subnet, the default
- * gateway and the DNS servers, since the Wi-Fi name needs the location
+ * gateway, the DNS servers and the search domain, since the Wi-Fi name needs the location
  * permission. Only a hash of it is kept, and it never goes to the log.
  */
 internal fun Context.networkKey(network: Network?): String? {
@@ -140,7 +140,10 @@ internal fun Context.networkKey(network: Network?): String? {
     // IPv4 only: an IPv6 address changes whenever the ISP hands out a new prefix.
     val dns = link.dnsServers.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }.sorted()
     if (subnets.isEmpty() && gateways.isEmpty() && dns.isEmpty()) return null
-    return networkKeyOf(kinds, subnets + "|" + gateways + "|" + dns)
+    // Routers with factory settings share subnet, gateway and DNS across ISPs; the
+    // search domain they hand out often names the ISP or the router.
+    val domains = link.domains?.lowercase().orEmpty()
+    return networkKeyOf(kinds, subnets + "|" + gateways + "|" + dns + "|" + domains)
 }
 
 /** A short hash of [kinds] and [parts]: the key [networkKey] stores. */
