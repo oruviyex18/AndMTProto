@@ -1,6 +1,5 @@
 package io.github.oruviyex18.andmtproto.ui
 
-import android.os.PowerManager
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

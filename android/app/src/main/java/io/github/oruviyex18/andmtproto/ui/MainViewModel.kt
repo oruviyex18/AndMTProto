@@ -171,7 +171,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun readSetupDone(app: Application): Set<SetupStep> {
         migrateMiuiDone(app)
+        keepEarlierChoices(app)
         return SetupStep.entries.filterTo(mutableSetOf()) { uiPrefs.getBoolean(setupKey(it), false) }
+    }
+
+    /**
+     * Once, on the first start after an update to the checklist: Start on boot off or
+     * notifications off were the user's own choice in the earlier version (it never
+     * asked about them), so they count as "Not needed" rather than as open steps.
+     * A fresh install has no earlier choices and gets the steps.
+     */
+    private fun keepEarlierChoices(app: Application) {
+        if (uiPrefs.getBoolean(KEY_SETUP_SEEDED, false)) return
+        val updated = try {
+            app.packageManager.getPackageInfo(app.packageName, 0).let { it.firstInstallTime != it.lastUpdateTime }
+        } catch (_: Exception) {
+            false
+        }
+        uiPrefs.edit {
+            if (updated && !_saved.value.startOnBoot) putBoolean(setupKey(SetupStep.BOOT), true)
+            if (updated && !app.proxyNotificationShown()) putBoolean(setupKey(SetupStep.NOTIFICATIONS), true)
+            putBoolean(KEY_SETUP_SEEDED, true)
+        }
     }
 
     /**
@@ -227,5 +248,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             SetupStep.NOTIFICATIONS -> "setup_notifications_skipped"
         }
         const val KEY_LEGACY_MIUI_DONE = "miui_done"
+        const val KEY_SETUP_SEEDED = "setup_seeded"
     }
 }

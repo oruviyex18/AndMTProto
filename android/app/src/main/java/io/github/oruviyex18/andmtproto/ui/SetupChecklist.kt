@@ -1,5 +1,6 @@
 package io.github.oruviyex18.andmtproto.ui
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -8,11 +9,13 @@ import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
@@ -27,11 +30,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import io.github.oruviyex18.andmtproto.App
 import io.github.oruviyex18.andmtproto.R
 
 /** The steps that keep the proxy running in the background, in the order the checklist shows them. */
@@ -103,7 +109,7 @@ fun SetupChecklist(startOnBoot: Boolean, actions: SetupActions) {
     val pm = remember { context.getSystemService(PowerManager::class.java) }
     val exempt = rememberOnResume { pm.isIgnoringBatteryOptimizations(context.packageName) }
     val miuiAutostart = rememberOnResume { if (isMiui) context.miuiAutostartEnabled() else null }
-    val notifications = rememberOnResume { NotificationManagerCompat.from(context).areNotificationsEnabled() }
+    val notifications = rememberOnResume { context.proxyNotificationShown() }
     val items = setupItems(
         SetupFacts(
             batteryExempt = exempt,
@@ -145,11 +151,16 @@ fun SetupChecklist(startOnBoot: Boolean, actions: SetupActions) {
                 if (item.done) {
                     Text("✓  $title", style = MaterialTheme.typography.bodyLarge)
                 } else if (item != open) {
-                    Text(
-                        "${index + 1}.  $title",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.fillMaxWidth().clickable { chosen = item.step },
-                    )
+                    // A button for screen readers, at least 48 dp tall to tap.
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(role = Role.Button) { chosen = item.step },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text("${index + 1}.  $title", style = MaterialTheme.typography.bodyLarge)
+                    }
                 } else {
                     OpenStep(index + 1, title, item, miuiAutostart, actions)
                 }
@@ -214,10 +225,29 @@ private fun stepAction(context: Context, step: SetupStep, actions: SetupActions)
     }
 }
 
-/** The app's notification settings (Android 8+), else its system settings page. */
+/** The proxy's notification can show: the app's notifications are on, and on Android 8+ its channel too. */
+internal fun Context.proxyNotificationShown(): Boolean =
+    NotificationManagerCompat.from(this).areNotificationsEnabled() && !proxyChannelOff()
+
+private fun Context.proxyChannelOff(): Boolean = Build.VERSION.SDK_INT >= 26 &&
+    getSystemService(NotificationManager::class.java)?.getNotificationChannel(App.CHANNEL_ID)
+        ?.importance == NotificationManager.IMPORTANCE_NONE
+
+/**
+ * Where the proxy's notification is turned on: the proxy channel's settings when only
+ * that channel is off, else the app's notification settings (Android 8+), else the
+ * app's system settings page.
+ */
 internal fun Context.openNotificationSettings() {
+    val appOn = NotificationManagerCompat.from(this).areNotificationsEnabled()
     val opened = Build.VERSION.SDK_INT >= 26 && startActivitySafely(
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        if (appOn && proxyChannelOff()) {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, App.CHANNEL_ID)
+        } else {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
     )
     if (!opened) startActivitySafely(appDetailsIntent())
 }
