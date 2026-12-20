@@ -25,7 +25,7 @@ fi
 # strategy.conf may have changed: its first line again, and nothing set aside.
 rm -f "$INDEX_FILE" "$BAD_FILE"
 if nfqws_running; then
-    echo "- nfqws: running, restarting it with the first strategy"
+    echo "- nfqws: running, restarting it (the first strategy, unless AndMTProto asks for another)"
     stop_nfqws
 else
     echo "- nfqws: not running"
