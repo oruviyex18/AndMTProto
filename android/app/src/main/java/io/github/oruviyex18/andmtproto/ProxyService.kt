@@ -523,6 +523,7 @@ class ProxyService : Service() {
             "Plain TLS doesn't get through on ${describeNetwork(on)} with the root mode module's strategy " +
                 "${module.index + 1} of ${module.count}; asking it for strategy ${next + 1}"
         )
+        tried.indexes += next // asked once: a strategy the module refuses isn't asked again
         RootModule.request(this, next)
         pendingRootStrategy = next
         return awaitRootStrategy() && on == (network ?: connectivity.activeNetwork)

@@ -116,7 +116,10 @@ def _wrap_fallback(real_fallback: Any) -> Any:
     async def do_fallback(reader: Any, writer: Any, relay_init: Any, label: Any,
                           dc: Any, *args: Any, **kwargs: Any) -> Any:
         way: List[str] = []
-        counted = _CountingWriter(writer, dc, lambda: way[-1] if way else None)
+        # Test DCs share the production DCs' numbers: they aren't counted.
+        is_test_dc = kwargs.get("is_test_dc", args[0] if args else False)
+        counted = _CountingWriter(writer, None if is_test_dc else dc,
+                                  lambda: way[-1] if way else None)
         started = time.monotonic()
         token = _route.set(way)
         no_way = False  # do_fallback said no way opened (not: the client left)

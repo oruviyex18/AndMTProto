@@ -26,6 +26,8 @@ STATUS_NAME=root_module.json
 # in its files directory; only an index into strategy.conf, never a command.
 REQUEST_NAME=root_strategy
 INDEX_FILE=$RUN_DIR/index
+# Strategies nfqws wouldn't start with this boot, one number per line.
+BAD_FILE=$RUN_DIR/bad
 
 # Telegram's address ranges (core.telegram.org/resources/cidr.txt).
 TG_V4="91.105.192.0/23 91.108.4.0/22 91.108.8.0/22 91.108.12.0/22 91.108.16.0/22 91.108.20.0/22 91.108.56.0/22 149.154.160.0/20 185.76.151.0/24"
@@ -72,12 +74,26 @@ strategy() {
     strategies | sed -n "$(($(strategy_index) + 1))p"
 }
 
-# The strategy number the app asks for, if it is one of the list; else nothing.
+# The strategy number the app asks for, if it is one of the list and nfqws didn't
+# fail with it this boot; else nothing.
 requested_index() {
     local want
     want=$(head -c 8 "$APP_FILES/$REQUEST_NAME" 2>/dev/null | tr -d '[:space:]')
     case "$want" in ''|*[!0-9]*) return 0 ;; esac
-    [ "$want" -lt "$(strategy_count)" ] && echo "$want"
+    [ "$want" -lt "$(strategy_count)" ] || return 0
+    grep -qx "$want" "$BAD_FILE" 2>/dev/null && return 0
+    echo "$want"
+}
+
+# nfqws didn't start with the strategy in use: unless it is the first, set it aside
+# for this boot and go back to the first. False if it was the first.
+drop_strategy() {
+    local i
+    i=$(strategy_index)
+    [ "$i" -gt 0 ] || return 1
+    echo "$i" >> "$BAD_FILE"
+    rm -f "$INDEX_FILE"
+    log "nfqws didn't start with strategy $((i + 1)); back to the first"
 }
 
 # The app asks for another strategy than the one in use.

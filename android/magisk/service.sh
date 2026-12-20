@@ -44,6 +44,7 @@ while true; do
             log "nfqws started: $(strategy)"
         else
             log "nfqws failed to start"
+            drop_strategy && continue
             del_rules
             write_status failed "$uid"
             sleep 30

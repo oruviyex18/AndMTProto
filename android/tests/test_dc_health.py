@@ -101,6 +101,14 @@ def test_no_way_counts_as_failed_at_once(clock):
     assert dc_health.summary() == "DC3 fails"
 
 
+def test_test_dcs_are_not_counted(clock):
+    async def real(reader, w, relay_init, label, dc, *args, **kwargs):
+        return False
+
+    asyncio.run(dc_health._wrap_fallback(real)(None, FakeWriter(), b"", "x", 2, True, False, "", None))
+    assert dc_health.status() == {}
+
+
 def test_a_client_that_leaves_early_is_no_failure(clock):
     async def real(reader, w, relay_init, label, dc, *args, **kwargs):
         raise asyncio.CancelledError  # Telegram closed it while the CF proxy was dialled

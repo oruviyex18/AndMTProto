@@ -82,7 +82,7 @@ def _sh(tmp_path, script, conf=None):
         user_conf.write_text(conf, encoding="utf-8")
     common = (bmm.MODULE_DIR / "common.sh").as_posix()
     prelude = (f'MODDIR="{moddir.as_posix()}"; . "{common}"; CONF="{user_conf.as_posix()}"; '
-               f'RUN_DIR="{run.as_posix()}"; INDEX_FILE="$RUN_DIR/index"; APP_FILES="{files.as_posix()}"; '
+               f'RUN_DIR="{run.as_posix()}"; INDEX_FILE="$RUN_DIR/index"; BAD_FILE="$RUN_DIR/bad"; APP_FILES="{files.as_posix()}"; '
                'stop_nfqws() { :; }; log() { echo "LOG $*"; }; ')
     out = subprocess.run([sh, "-c", prelude + script], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
@@ -154,3 +154,17 @@ def test_the_status_is_put_in_place_as_the_app(tmp_path):
     out, _, _ = _sh(tmp_path, 'setuidgid() { echo "AS $1"; shift; "$@"; }; BOOT_COUNT=1; '
                               'write_status running 10281')
     assert out.splitlines()[0] == "AS 10281"
+
+
+def test_a_strategy_nfqws_refuses_is_set_aside_for_the_boot(tmp_path):
+    files = tmp_path / "files"
+    files.mkdir()
+    (files / "root_strategy").write_text("1")
+    out, _, run = _sh(tmp_path, 'take_request; drop_strategy && echo DROPPED; strategy_index; '
+                                'new_request && echo NEW || echo SAME; requested_index; '
+                                'drop_strategy && echo AGAIN || echo FIRST')
+    lines = [l for l in out.splitlines() if not l.startswith("LOG")]
+    # Back to the first; the app's request for 2 is ignored from now on;
+    # nfqws failing with the first is no reason to set it aside.
+    assert lines == ["DROPPED", "0", "SAME", "FIRST"]
+    assert (run / "bad").read_text().split() == ["1"]
