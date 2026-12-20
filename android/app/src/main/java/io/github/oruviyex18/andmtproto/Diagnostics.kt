@@ -132,7 +132,7 @@ internal fun dcSummary(dcs: Map<Int, DcStatus>): String {
     return dcs.entries.joinToString(", ") { (dc, s) ->
         val way = s.way?.let { names[it] ?: it } ?: "fails"
         // ok: data came back (once a minute at most per connection); failed: connections.
-        "DC$dc $way (data back ${s.ok}×, ${s.failed} connections failed)"
+        "DC$dc $way (data back ${s.ok}×, failed connections: ${s.failed})"
     }
 }
 

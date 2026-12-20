@@ -236,9 +236,11 @@ class ProxyService : Service() {
         // The root mode module's strategy that got plain TLS through here last time,
         // else its first (the one tested on most networks), not whichever another
         // network left it on; the check once the core listens waits for the switch.
+        // A check still running (its result restarted the core) is trying the
+        // module's strategies itself, so it is left to it.
         val rootRemembered = remembered?.rootStrategy?.takeIf { rootModule != null && it < rootModule.count }
         val rootWanted = rootRemembered ?: 0
-        if (rootModule != null && rootWanted != rootModule.index) {
+        if (rootModule != null && rootWanted != rootModule.index && cfCheckJob?.isActive != true) {
             RootModule.request(this, rootWanted)
             pendingRootStrategy = rootWanted
             val why = if (rootRemembered != null) {

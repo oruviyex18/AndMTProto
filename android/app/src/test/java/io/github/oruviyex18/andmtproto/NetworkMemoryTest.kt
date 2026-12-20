@@ -69,8 +69,8 @@ class NetworkMemoryTest {
     fun dcSummaryForTheReport() {
         assertEquals("none used", dcSummary(emptyMap()))
         assertEquals(
-            "DC2 WebSocket (data back 4×, 0 connections failed), DC5 fails (data back 0×, 3 connections failed), " +
-                "DC1 own CF Worker (data back 1×, 1 connections failed)",
+            "DC2 WebSocket (data back 4×, failed connections: 0), DC5 fails (data back 0×, failed connections: 3), " +
+                "DC1 own CF Worker (data back 1×, failed connections: 1)",
             dcSummary(linkedMapOf(2 to DcStatus("ws", 4, 0), 5 to DcStatus(null, 0, 3), 1 to DcStatus("worker", 1, 1))),
         )
     }
