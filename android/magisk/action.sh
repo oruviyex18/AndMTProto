@@ -27,7 +27,7 @@ if nfqws_running; then
 else
     echo "- nfqws: not running"
 fi
-echo "- strategy: $(strategy | sed "s|$MODDIR|@MODDIR@|g")"
+echo "- strategy $(($(strategy_index) + 1)) of $(strategy_count): $(strategy | sed "s|$MODDIR|@MODDIR@|g")"
 if [ -f "$CONF" ]; then
     echo "- your strategy: $CONF (delete it for the module's default)"
 else

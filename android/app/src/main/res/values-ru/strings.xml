@@ -124,6 +124,14 @@
     <string name="route_ws">WebSocket · %1$d</string>
     <string name="route_cf">Cloudflare · %1$d</string>
     <string name="stat_active">активных</string>
+    <string name="dc_chip">DC%1$d · %2$s</string>
+    <string name="dc_way_ws">WebSocket</string>
+    <string name="dc_way_cf">CF</string>
+    <string name="dc_way_worker">ваш Worker</string>
+    <string name="dc_way_tcp">TCP</string>
+    <string name="dc_way_fails">не отвечает</string>
+    <string name="dc_failing">DC %1$s: ничего не приходит. Если не грузятся фото из некоторых чатов, обычно помогает свой бесплатный CF Worker: Настройки → Инструкция CF Worker.</string>
+    <string name="dc_failing_worker">DC %1$s: ничего не приходит, в том числе через ваш CF Worker. Проверьте его кнопкой «Проверить маршруты» на главном экране.</string>
     <string name="stat_last_hour">за час</string>
     <string name="stat_traffic">↑ %1$s</string>
     <string name="card_error_title">Прокси не запустился</string>
@@ -168,7 +176,7 @@
     <string name="share_full_log">Отправить весь лог</string>
     <string name="cf_transport">Подключение к CF</string>
     <string name="cf_transport_auto">Выбирать автоматически</string>
-    <string name="cf_transport_auto_body">AndMTProto проверяет способы ниже при каждом запуске, при смене сети и если Telegram перестал получать данные, и использует первый рабочий: TLS с обходом, обычный TLS, без TLS. Способ, который проходит проверку, но не пропускает данные Telegram, в этой сети несколько часов не используется. Рекомендуется.</string>
+    <string name="cf_transport_auto_body">AndMTProto проверяет способы ниже при каждом запуске, при смене сети и если Telegram перестал получать данные, и использует первый рабочий: TLS с обходом, обычный TLS, без TLS. Способ, который проходит проверку, но не пропускает данные Telegram, в этой сети несколько часов не используется. Способ, который сработал в сети, запоминается, и следующий запуск в ней начинается с него. Рекомендуется.</string>
     <string name="cf_auto_now">Сейчас: %1$s</string>
     <string name="cf_auto_checked">%1$s · проверено в %2$s</string>
     <string name="cf_auto_check_failed">%1$s · не удалось проверить в %2$s</string>

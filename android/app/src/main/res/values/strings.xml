@@ -128,6 +128,14 @@
     <string name="route_ws">WebSocket · %1$d</string>
     <string name="route_cf">Cloudflare · %1$d</string>
     <string name="stat_active">active</string>
+    <string name="dc_chip">DC%1$d · %2$s</string>
+    <string name="dc_way_ws">WebSocket</string>
+    <string name="dc_way_cf">CF</string>
+    <string name="dc_way_worker">your Worker</string>
+    <string name="dc_way_tcp">TCP</string>
+    <string name="dc_way_fails">fails</string>
+    <string name="dc_failing">DC %1$s: nothing comes back. If photos from some chats don\'t load, your own free CF Worker usually helps: Settings → CF Worker guide.</string>
+    <string name="dc_failing_worker">DC %1$s: nothing comes back, through your CF Worker too. Check it with Check routes on the main screen.</string>
     <string name="stat_last_hour">last hour</string>
     <string name="stat_traffic">↑ %1$s</string>
     <string name="card_error_title">The proxy didn’t start</string>
@@ -172,7 +180,7 @@
     <string name="share_full_log">Send full log</string>
     <string name="cf_transport">CF connection</string>
     <string name="cf_transport_auto">Choose automatically</string>
-    <string name="cf_transport_auto_body">AndMTProto checks the ways below at every start, on a network change and when Telegram stops getting data, and uses the first that works: TLS with the bypass, plain TLS, no TLS. A way that passes the check but carries nothing for Telegram is skipped on that network for a few hours. Recommended.</string>
+    <string name="cf_transport_auto_body">AndMTProto checks the ways below at every start, on a network change and when Telegram stops getting data, and uses the first that works: TLS with the bypass, plain TLS, no TLS. A way that passes the check but carries nothing for Telegram is skipped on that network for a few hours. The way that worked on a network is remembered, and the next start there begins with it. Recommended.</string>
     <string name="cf_auto_now">Now: %1$s</string>
     <string name="cf_auto_checked">%1$s · checked at %2$s</string>
     <string name="cf_auto_check_failed">%1$s · couldn\'t check at %2$s</string>

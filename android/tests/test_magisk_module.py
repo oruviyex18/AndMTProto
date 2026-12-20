@@ -61,3 +61,85 @@ def test_the_default_strategy_points_into_the_module():
     first = next(line for line in conf.splitlines() if line.strip() and not line.startswith("#"))
     assert "--dpi-desync-split-seqovl=681" in first
     assert "@@MODDIR@/fake/tls_clienthello_gosuslugi_ru.bin" in first
+
+
+def _sh(tmp_path, script, conf=None):
+    """Runs `script` after sourcing the module's common.sh, with its paths in tmp_path."""
+    import shutil
+    import subprocess
+    sh = shutil.which("sh") or shutil.which("bash")
+    if sh is None:
+        pytest.skip("no POSIX shell")
+    moddir = tmp_path / "mod"
+    moddir.mkdir(exist_ok=True)
+    (moddir / "strategy.conf").write_bytes((bmm.MODULE_DIR / "strategy.conf").read_bytes())
+    files = tmp_path / "files"
+    files.mkdir(exist_ok=True)
+    run = tmp_path / "run"
+    run.mkdir(exist_ok=True)
+    user_conf = tmp_path / "user.conf"
+    if conf is not None:
+        user_conf.write_text(conf, encoding="utf-8")
+    common = (bmm.MODULE_DIR / "common.sh").as_posix()
+    prelude = (f'MODDIR="{moddir.as_posix()}"; . "{common}"; CONF="{user_conf.as_posix()}"; '
+               f'RUN_DIR="{run.as_posix()}"; INDEX_FILE="$RUN_DIR/index"; APP_FILES="{files.as_posix()}"; '
+               'stop_nfqws() { :; }; log() { echo "LOG $*"; }; ')
+    out = subprocess.run([sh, "-c", prelude + script], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return out.stdout.strip(), files, run
+
+
+def test_the_module_lists_its_strategies_in_order(tmp_path):
+    out, _, _ = _sh(tmp_path, 'strategy_count; strategy_index; strategy')
+    count, index, first = out.splitlines()
+    assert (count, index) == ("2", "0")
+    assert "--dpi-desync-split-seqovl=681" in first and "@MODDIR@" not in first
+    assert first.endswith("/mod/fake/tls_clienthello_gosuslugi_ru.bin")
+
+
+def test_the_users_own_list_wins(tmp_path):
+    out, _, _ = _sh(tmp_path, 'strategy_count; strategy', conf="# mine\n\n--dpi-desync=fake\n")
+    assert out.splitlines() == ["1", "--dpi-desync=fake"]
+
+
+def test_the_app_can_ask_only_for_a_strategy_on_the_list(tmp_path):
+    files = tmp_path / "files"
+    files.mkdir()
+    # (what the app wrote, what the module takes from it); 0 is the one in use.
+    for asked, taken in (("1", "1"), ("1\n", "1"), ("0", "0"), ("2", ""), ("-1", ""), ("1; reboot", ""), ("", "")):
+        (files / "root_strategy").write_text(asked)
+        out, _, _ = _sh(tmp_path, 'requested_index; new_request && echo NEW || echo SAME')
+        lines = out.splitlines()
+        assert (lines[0] if len(lines) == 2 else "") == taken, asked
+        assert lines[-1] == ("NEW" if taken == "1" else "SAME"), asked
+
+
+def test_taking_a_request_switches_the_strategy(tmp_path):
+    files = tmp_path / "files"
+    files.mkdir()
+    (files / "root_strategy").write_text("1")
+    out, _, run = _sh(tmp_path, 'take_request; strategy_index; strategy; new_request && echo NEW || echo SAME')
+    lines = out.splitlines()
+    assert lines[0] == "LOG the app asked for strategy 2 of 2"
+    assert lines[1] == "1" and lines[2].startswith("--dpi-desync=fake ")
+    assert lines[3] == "SAME"
+    assert (run / "index").read_text().strip() == "1"
+
+
+def test_an_index_past_a_shorter_list_falls_back_to_the_first(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "index").write_text("1")
+    out, _, _ = _sh(tmp_path, 'strategy_index; strategy', conf="--only\n")
+    assert out.splitlines() == ["0", "--only"]
+
+
+def test_the_status_says_which_strategy_of_how_many(tmp_path):
+    import json
+    (tmp_path / "mod").mkdir()
+    (tmp_path / "mod" / "module.prop").write_text("version=1.12.0-android.10\n")
+    out, files, _ = _sh(tmp_path, 'echo 1 > "$INDEX_FILE"; BOOT_COUNT=7; chown() { :; }; chcon() { :; }; '
+                                  'write_status running 10281; cat "$APP_FILES/root_module.json"')
+    status = json.loads(out.splitlines()[-1])
+    assert (status["index"], status["count"], status["boot"]) == (1, 2, 7)
+    assert status["strategy"].startswith("--dpi-desync=fake ")

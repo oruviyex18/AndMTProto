@@ -100,6 +100,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             if (status.state == ProxyState.RUNNING) CfTroubleLine(status)
             if (status.state == ProxyState.RUNNING) {
                 RouteChips(status)
+                DcChips(status, ownWorker = saved.cfWorkerEnabled && saved.cfWorkerDomains.isNotBlank())
                 StatTiles(status)
             }
             status.error?.let { error ->

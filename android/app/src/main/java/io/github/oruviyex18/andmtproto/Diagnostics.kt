@@ -125,6 +125,16 @@ internal fun ipv4Network(address: ByteArray, prefix: Int): String {
     return (3 downTo 0).joinToString(".") { ((net shr (it * 8)) and 0xFF).toString() }
 }
 
+/** "DC2 WebSocket (12), DC5 fails (3)": [ProxyStatus.dcs] for the report; "none used" when empty. */
+internal fun dcSummary(dcs: Map<Int, DcStatus>): String {
+    if (dcs.isEmpty()) return "none used"
+    val names = mapOf("ws" to "WebSocket", "cf" to "CF proxy", "worker" to "own CF Worker", "tcp" to "TCP")
+    return dcs.entries.joinToString(", ") { (dc, s) ->
+        val way = s.way?.let { names[it] ?: it } ?: "fails"
+        "DC$dc $way (${s.ok} ok, ${s.failed} failed)"
+    }
+}
+
 /** "2026-11-14 12:34:56  WARNING ..." → a warning or an error line of the log. */
 private val WARNING_LINE = Regex("""^(?:\d{4}-\d\d-\d\d )?\d\d:\d\d:\d\d\s+(WARNING|ERROR)\b""")
 
@@ -170,6 +180,7 @@ internal fun Context.diagnosticReport(): String {
                 "(core errors ${status.h2Errors}), ${status.h2Rotations} connections renewed early" +
                 (if (settings.h2 && ProxyService.h2OffOn(network)) "; off on this network for now (kept failing)" else "")
         )
+        appendLine("Data centers, last 10 minutes: ${dcSummary(status.dcs)}")
         check?.let {
             appendLine(
                 "CF check: ${it.networkLabel} at ${at(it.atMillis)}: ${it.chosen ?: "nothing works"}" +

@@ -67,7 +67,16 @@ data class ProxyStatus(
     val h2Errors: Int = 0,
     val h2Failed: Int = 0,
     val h2Rotations: Int = 0,
+    /** Per data center in the last 10 minutes, by DC number; see [DcStatus]. */
+    val dcs: Map<Int, DcStatus> = emptyMap(),
 )
+
+/**
+ * How Telegram reached one data center in the last 10 minutes (dc_health.py):
+ * [way] is the route of the latest connection that got data back ("ws", "cf",
+ * "worker" or "tcp"), null when none did; [failed]: connections that got nothing.
+ */
+data class DcStatus(val way: String?, val ok: Int, val failed: Int)
 
 /**
  * Kotlin side of android_entry.py and the app-wide proxy [state].
@@ -149,10 +158,15 @@ object ProxyCore {
         }
     }
 
-    /** Starts the proxy thread; returns the config error, or null once it is starting. */
-    suspend fun start(context: Context, settings: ProxySettings): ProxyError? = withContext(dispatcher) {
+    /**
+     * Starts the proxy thread; returns the config error, or null once it is starting.
+     * [tlsHint]: with the automatic bypass strategy, the one to use until the core's
+     * check picks one (what worked on this network before; "" for the default).
+     */
+    suspend fun start(context: Context, settings: ProxySettings, tlsHint: String = ""): ProxyError? = withContext(dispatcher) {
         val logDir = logDir(context).absolutePath
-        val error = module.callAttr("start", settings.toJson().toString(), logDir)
+        val config = settings.toJson().put("tls_hint", tlsHint)
+        val error = module.callAttr("start", config.toString(), logDir)
             ?.let { ProxyError.fromJson(JSONObject(it.toString())) }
         readStatus()
         error
@@ -169,6 +183,16 @@ object ProxyCore {
             module.callAttr("forget_cf_pick")
         } catch (e: Exception) {
             Log.w(TAG, "Cannot reset the CF check", e)
+        }
+    }
+
+    /** The strategy the automatic check picked since start, "" if none (android_entry.picked_strategy). */
+    suspend fun pickedStrategy(): String = withContext(dispatcher) {
+        try {
+            module.callAttr("picked_strategy").toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "Cannot read the picked TLS strategy", e)
+            ""
         }
     }
 
@@ -350,6 +374,20 @@ object ProxyCore {
             h2Errors = o.optInt("h2_errors"),
             h2Failed = o.optInt("h2_failed"),
             h2Rotations = o.optInt("h2_rotations"),
+            dcs = parseDcs(o.optJSONObject("dcs")),
         ).also { _state.value = it }
+    }
+
+    private fun parseDcs(o: JSONObject?): Map<Int, DcStatus> {
+        if (o == null) return emptyMap()
+        return o.keys().asSequence().mapNotNull { key ->
+            val dc = key.toIntOrNull() ?: return@mapNotNull null
+            val d = o.optJSONObject(key) ?: return@mapNotNull null
+            dc to DcStatus(
+                way = if (d.isNull("way")) null else d.optString("way"),
+                ok = d.optInt("ok"),
+                failed = d.optInt("failed"),
+            )
+        }.toMap().toSortedMap()
     }
 }

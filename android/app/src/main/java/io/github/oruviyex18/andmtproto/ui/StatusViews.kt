@@ -9,6 +9,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -211,6 +213,63 @@ internal fun RouteChips(status: ProxyStatus) {
             content = MaterialTheme.colorScheme.onSecondaryContainer,
         )
     }
+}
+
+/**
+ * "DC2 · WebSocket", "DC5 · CF", "DC1 · fails": how Telegram reached each data
+ * center in the last 10 minutes ([ProxyStatus.dcs]). Through the shared CF proxy,
+ * DC 1, 3 and 5 often fail while 2 and 4 work, so photos from some chats don't
+ * load; a failing one adds a line pointing to the user's own CF Worker.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DcChips(status: ProxyStatus, ownWorker: Boolean) {
+    if (status.dcs.isEmpty()) return
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            status.dcs.forEach { (dc, s) ->
+                val way = stringResource(dcWayName(s.way))
+                val (container, content) = when (s.way) {
+                    null -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                    DC_WS -> StateColors.goodContainer to StateColors.onGoodContainer
+                    else -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                }
+                Surface(shape = RoundedCornerShape(8.dp), color = container, contentColor = content) {
+                    Text(
+                        stringResource(R.string.dc_chip, dc, way),
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+        val failing = status.dcs.filterValues { it.way == null }.keys
+        if (failing.isNotEmpty()) {
+            Text(
+                stringResource(
+                    if (ownWorker) R.string.dc_failing_worker else R.string.dc_failing,
+                    failing.joinToString(", "),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+private const val DC_WS = "ws"
+
+@StringRes
+private fun dcWayName(way: String?): Int = when (way) {
+    null -> R.string.dc_way_fails
+    DC_WS -> R.string.dc_way_ws
+    "worker" -> R.string.dc_way_worker
+    "tcp" -> R.string.dc_way_tcp
+    else -> R.string.dc_way_cf
 }
 
 @Composable

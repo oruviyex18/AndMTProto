@@ -15,9 +15,14 @@ import java.io.File
  * With the module active, "Choose automatically" prefers plain TLS and never picks
  * the app's own TLS bypass: both reshape the same ClientHello, and together they
  * broke Telegram's connections in tests (8 Dec 2026).
+ *
+ * The module may have several strategies ([Status.count]); when TLS doesn't get
+ * through, the app asks it for another by writing its number into [REQUEST_NAME]
+ * ([request]), and the module switches within about 5 s.
  */
 object RootModule {
     const val FILE_NAME = "root_module.json"
+    const val REQUEST_NAME = "root_strategy"
 
     /**
      * Slack for the boot time worked out from two clocks, and for a phone clock set
@@ -25,7 +30,19 @@ object RootModule {
      */
     private const val BOOT_SLACK_S = 120L
 
-    data class Status(val version: String, val strategy: String)
+    /** [index]: the strategy in use (0 = the first) of [count]; modules up to android.9 have one. */
+    data class Status(val version: String, val strategy: String, val index: Int = 0, val count: Int = 1)
+
+    /** Asks the module for strategy [index] (0 = the first); it switches within about 5 s. */
+    fun request(context: Context, index: Int) {
+        try {
+            val tmp = File(context.filesDir, ".$REQUEST_NAME.tmp")
+            tmp.writeText(index.toString())
+            if (!tmp.renameTo(File(context.filesDir, REQUEST_NAME))) tmp.delete()
+        } catch (e: java.io.IOException) {
+            android.util.Log.w("RootModule", "Cannot ask the root mode module for another strategy", e)
+        }
+    }
 
     /** The module's status if it is running nfqws for this app now, else null. */
     fun active(context: Context): Status? {
@@ -54,6 +71,7 @@ object RootModule {
             val updated = o.optLong("updated", 0)
             if (updated <= 0 || updated < bootS - BOOT_SLACK_S) return null
         }
-        return Status(o.optString("version"), o.optString("strategy"))
+        val count = o.optInt("count", 1).coerceAtLeast(1)
+        return Status(o.optString("version"), o.optString("strategy"), o.optInt("index", 0).coerceIn(0, count - 1), count)
     }
 }

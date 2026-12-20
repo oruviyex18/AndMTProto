@@ -59,6 +59,17 @@ class ProxyService : Service() {
     /** The watchdog restarted the core: once it listens, check again even on the same network. */
     private var checkAfterRestart = false
 
+    /** The root mode module's strategy last asked for, until it runs ([awaitRootStrategy]). */
+    private var pendingRootStrategy: Int? = null
+
+    /** The root mode module's strategies tried on one network since plain TLS last got through. */
+    private class RootTried(val network: Network) {
+        val indexes = mutableSetOf<Int>()
+        var noted = false
+    }
+
+    private var rootTried: RootTried? = null
+
     /** When CF connections failing started the last check ([watchCfFailures]; elapsedRealtime). */
     private var cfFailureCheckAt = NEVER
 
@@ -200,8 +211,39 @@ class ProxyService : Service() {
             settings = base
             SettingsStore(this).save(base)
         }
+        // A network seen before starts with the way that worked there (NetworkMemory);
+        // the check once the core listens confirms it, or moves on without a wasted restart.
+        val startKey = networkKey(startOn)
+        val remembered = startWay(
+            startKey?.let { memory.get(it, System.currentTimeMillis()) }, base,
+            startOn?.let { stalledWays.on(it, SystemClock.elapsedRealtime()) } ?: emptySet(),
+            rootMode = rootModule != null,
+        )
+        var rememberedNote: String? = null
+        if (remembered != null) {
+            if (remembered.transport != base.cfTransport) {
+                rememberedNote = "Starting with ${label(remembered.transport)}, which worked on " +
+                    "${describeNetwork(startOn)} on ${day(remembered.atMillis)} (was ${label(base.cfTransport)})"
+                base = base.withCurrentCfTransport(remembered.transport)
+                settings = base
+                SettingsStore(this).save(base)
+            }
+        }
+        val rootWanted = remembered?.rootStrategy
+        if (rootModule != null && rootWanted != null && rootWanted != rootModule.index && rootWanted < rootModule.count) {
+            // The module's strategy that got plain TLS through here last time; the
+            // check once the core listens waits for the module to switch.
+            RootModule.request(this, rootWanted)
+            pendingRootStrategy = rootWanted
+            rememberedNote = listOfNotNull(
+                rememberedNote,
+                "Asking the root mode module for its strategy ${rootWanted + 1} of ${rootModule.count}, " +
+                    "which got plain TLS through on ${describeNetwork(startOn)} on ${day(remembered.atMillis)}",
+            ).joinToString("; ")
+        }
+        val tlsHint = remembered?.strategy?.takeIf { remembered.transport == CfTransport.BYPASS }.orEmpty()
         val effective = if (h2OffHere) base.copy(h2 = false) else base
-        if (ProxyCore.start(this, effective) != null) {
+        if (ProxyCore.start(this, effective, tlsHint) != null) {
             ProxyWatch.setWanted(this, false) // starting again wouldn't help
             stopSelf()  // config error; it stays in ProxyCore.state for the UI
             return
@@ -210,6 +252,7 @@ class ProxyService : Service() {
         lostSinceStart = false
         ProxyCore.note(deviceSummary())
         ProxyCore.note(settingsSummary(effective))
+        rememberedNote?.let(ProxyCore::note)
         if (h2OffHere) ProxyCore.note("H2 for media stays off on ${describeNetwork(startOn)} for now: it kept failing there")
         rootModule?.let {
             ProxyCore.note("Root mode module ${it.version} active (nfqws ${it.strategy}); CF over plain TLS where it gets through, never the app's own bypass")
@@ -425,7 +468,72 @@ class ProxyService : Service() {
      */
     private fun launchCheckCf(on: Network, fresh: Boolean) {
         cfCheckJob?.cancel()
-        cfCheckJob = scope.launch { checkCf(on, fresh) }
+        cfCheckJob = scope.launch {
+            awaitRootStrategy()
+            var probe = checkCf(on, fresh)
+            // With the root mode module: while plain TLS doesn't get through, its
+            // other strategies are tried, each with a fresh check.
+            while (probe != null && tryNextRootStrategy(on, probe)) {
+                probe = checkCf(on, fresh = true)
+            }
+        }
+    }
+
+    /**
+     * Where plain TLS doesn't get through ([probe]) under the root mode module,
+     * asks it for a strategy not yet tried on [on] ([nextRootStrategy]) and waits
+     * until it runs. True when it does, so the caller checks again; false when TLS
+     * works, there's no other strategy, or the module didn't switch.
+     */
+    private suspend fun tryNextRootStrategy(on: Network, probe: ProxyCore.CfProbe): Boolean {
+        if (!settings.cfproxy || !settings.cfAuto) return false
+        val module = RootModule.active(this) ?: return false
+        if (probe.worksFully(CfTransport.TLS)) {
+            rootTried = null
+            return false
+        }
+        if (module.count <= 1) return false
+        val tried = rootTried?.takeIf { it.network == on } ?: RootTried(on).also { rootTried = it }
+        tried.indexes += module.index
+        val next = nextRootStrategy(module.count, tried.indexes)
+        if (next == null) {
+            if (!tried.noted) {
+                tried.noted = true
+                ProxyCore.note(
+                    "None of the root mode module's ${module.count} strategies gets plain TLS through on ${describeNetwork(on)}"
+                )
+            }
+            return false
+        }
+        ProxyCore.note(
+            "Plain TLS doesn't get through on ${describeNetwork(on)} with the root mode module's strategy " +
+                "${module.index + 1} of ${module.count}; asking it for strategy ${next + 1}"
+        )
+        RootModule.request(this, next)
+        pendingRootStrategy = next
+        return awaitRootStrategy() && on == (network ?: connectivity.activeNetwork)
+    }
+
+    /**
+     * Waits up to [ROOT_SWITCH_WAIT_MS] for the root mode module to run the strategy
+     * last asked for ([pendingRootStrategy]); true once it does (or nothing was asked).
+     */
+    private suspend fun awaitRootStrategy(): Boolean {
+        val want = pendingRootStrategy ?: return true
+        val until = SystemClock.elapsedRealtime() + ROOT_SWITCH_WAIT_MS
+        while (true) {
+            val module = RootModule.active(this)
+            if (module == null || module.index == want) {
+                pendingRootStrategy = null
+                return module != null
+            }
+            if (SystemClock.elapsedRealtime() >= until) {
+                pendingRootStrategy = null
+                ProxyCore.note("The root mode module didn't switch to strategy ${want + 1} in time")
+                return false
+            }
+            delay(ROOT_POLL_MS)
+        }
     }
 
     /**
@@ -437,16 +545,16 @@ class ProxyService : Service() {
      * picked themselves is never changed. [fresh]: don't take the result of the
      * core's own check at its start (blocking can start mid-session).
      */
-    private suspend fun checkCf(on: Network, fresh: Boolean) {
-        if (!settings.cfproxy || !settings.cfAuto) return
+    private suspend fun checkCf(on: Network, fresh: Boolean): ProxyCore.CfProbe? {
+        if (!settings.cfproxy || !settings.cfAuto) return null
         if (fresh) ProxyCore.forgetCfPick()
         val probe = ProxyCore.probeCf()
-        if (on != (network ?: connectivity.activeNetwork)) return // a result for a network that's gone
+        if (on != (network ?: connectivity.activeNetwork)) return null // a result for a network that's gone
         if (probe == null) {
             ProxyCore.setCfCheck(
                 ProxyCore.CfCheck(on, describeNetwork(on), System.currentTimeMillis(), settings.cfTransport, failed = true)
             )
-            return
+            return null
         }
         noteProbe(on, probe)
         // The cards and the cut-off state come from the check alone; the ways set
@@ -459,8 +567,9 @@ class ProxyService : Service() {
         )
         if (target == null) {
             ProxyCore.note("No way to reach the CF proxy works on ${describeNetwork(on)}; keeping ${label(settings.cfTransport)}")
-            return
+            return probe
         }
+        remember(on, target)
         if (takeBack) {
             stalledWays.remove(on, target)
             ProxyCore.note("Only ${label(target)} works on ${describeNetwork(on)}, which carried nothing earlier; trying it again")
@@ -472,12 +581,29 @@ class ProxyService : Service() {
         } else {
             cutOffNoted = false
         }
-        if (target == settings.cfTransport) return
+        if (target == settings.cfTransport) return probe
         ProxyCore.note("Choosing the CF connection automatically: ${label(target)} (was ${label(settings.cfTransport)})")
         settings = settings.withCurrentCfTransport(target)
         SettingsStore(this).save(settings)
         restartSession()
+        return probe
     }
+
+    /**
+     * Keeps [target] (and the TLS strategy the check picked for it) as the way that
+     * works on [on], so the next start there begins with it ([NetworkMemory]).
+     */
+    private suspend fun remember(on: Network, target: CfTransport) {
+        val key = networkKey(on) ?: return
+        val strategy = if (target == CfTransport.BYPASS) ProxyCore.pickedStrategy() else ""
+        val root = if (target == CfTransport.TLS) RootModule.active(this)?.index else null
+        memory.put(key, RememberedWay(target, strategy, System.currentTimeMillis(), root))
+    }
+
+    private val memory by lazy { NetworkMemory(this) }
+
+    private fun day(millis: Long): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date(millis))
 
     private fun label(t: CfTransport) = when (t) {
         CfTransport.BYPASS -> "TLS with the bypass"
@@ -616,6 +742,10 @@ class ProxyService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val POLL_MS = 2_000L
         private const val ROOT_CHECK_MS = 10_000L
+        private const val ROOT_POLL_MS = 2_000L
+
+        /** The module looks for a request every 5 s; then it restarts nfqws and writes its status. */
+        private const val ROOT_SWITCH_WAIT_MS = 40_000L
         private const val STARTUP_POLL_MS = 500L
         private const val NETWORK_BACK_SETTLE_MS = 3_000L
         private const val NETWORK_SWITCH_SETTLE_MS = 15_000L

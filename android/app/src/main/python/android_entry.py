@@ -7,8 +7,8 @@ Review this file whenever upstream changes ProxyConfig, _run() or the
 tray lifecycle code.
 
 Kotlin (ProxyCore.kt) calls only start(), stop(), status(), note(),
-probe_cf(), check_routes(), forget_cf_pick(), set_pool_paused(), check_tls_strategy() and
-proxy_link();
+probe_cf(), check_routes(), forget_cf_pick(), picked_strategy(), set_pool_paused(),
+check_tls_strategy() and proxy_link();
 config and status travel as JSON strings. Errors reach Kotlin as
 {"code", "detail", "suggested_port"} so the UI can show them in its own
 language. Codes: bad_secret, bad_port, bad_dc_ip, bad_fake_tls, bad_cf_ip,
@@ -52,7 +52,10 @@ import cf_dns
 import cf_domain_cache
 import cf_outcomes
 import cf_race
+import dc_health
+import fake_tls_eof
 import h2_rotate
+import listener_restore
 import log_repeats
 import tls_bypass
 import ws_pool_control
@@ -74,6 +77,12 @@ ws_pool_control.install()
 # CF H2 media connections move on before Cloudflare's GOAWAY cuts their requests;
 # failed H2 media requests are counted.
 h2_rotate.install()
+
+# Which way each Telegram data center is reached, for the app.
+dc_health.install()
+
+# Upstream #1751: a Fake TLS client leaving between two records closes normally.
+fake_tls_eof.install()
 
 log = logging.getLogger('tg-mtproto-proxy')
 
@@ -101,6 +110,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # AndMTProto only: see tls_bypass.py.
     "tls_bypass": True,
     "tls_strategy": tls_bypass.AUTO,
+    # AndMTProto only: with the automatic strategy, the one to use until the
+    # check picks one (the app remembers what worked on each network); "" for
+    # tls_bypass.DEFAULT_STRATEGY.
+    "tls_hint": "",
     # AndMTProto only: see cf_dns.py.
     "cf_doh": False,
     "cf_ip": "",
@@ -262,8 +275,8 @@ def _apply_config(cfg: Dict[str, Any]) -> None:
     _probe_strategy = strategy
     _picked = _UNPICKED
     _auto_pick_on = strategy is None and bool(cfg["tls_bypass"])
-    if strategy is None:  # automatic: the usual strategy until _auto_pick() has checked
-        strategy = tls_bypass.parse(tls_bypass.DEFAULT_STRATEGY)
+    if strategy is None:  # automatic: the hint or the usual strategy until _auto_pick() has checked
+        strategy = _start_strategy(cfg)
     tls_bypass.configure(strategy if cfg["tls_bypass"] else None, _bypass_domains)
     cf_dns.configure(_cf_hosts, always_doh=bool(cfg["cf_doh"]), cf_ip=cf_ip or None)
 
@@ -294,6 +307,15 @@ def _tls_strategy(cfg: Dict[str, Any]) -> Optional["tls_bypass.Strategy"]:
         if cfg["tls_bypass"]:
             raise ConfigError("bad_tls_strategy", exc.token) from None
         return None
+
+
+def _start_strategy(cfg: Dict[str, Any]) -> "tls_bypass.Strategy":
+    """The automatic strategy's first pick: the app's hint if it is one of the
+    candidates (what worked on this network before), else the default."""
+    hint = str(cfg.get("tls_hint") or "").strip()
+    if hint in tls_bypass.CANDIDATES:
+        return tls_bypass.parse(hint)
+    return tls_bypass.parse(tls_bypass.DEFAULT_STRATEGY)
 
 
 def _bypass_domains() -> List[str]:
@@ -365,6 +387,8 @@ def _run_proxy_thread(stop_requested: threading.Event) -> None:
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     stop_ev = asyncio.Event()
+    # Upstream #1750: a dead listener reopens without waiting for the clients.
+    listener_restore.install(loop, stop_ev.is_set)
     with _lock:
         _async_stop = (loop, stop_ev)
         if stop_requested.is_set():
@@ -395,6 +419,7 @@ def _reset_stats(now: float) -> None:
     cf_race.reset()
     h2_rotate.rotations = 0
     h2_rotate.failed_requests = 0
+    dc_health.reset()
     with _samples_lock:
         _samples.clear()
         _samples.append((now, 0, 0))
@@ -427,10 +452,17 @@ def _bad_handshakes_recent(now: float) -> int:
     return stats.connections_bad - baseline
 
 
+_DC_LOG_EVERY = 6  # samples: the data centers' line at most once a minute
+
+
 async def _sample_connections() -> None:
+    tick = 0
     while True:
         await asyncio.sleep(_SAMPLE_S)
         _record_sample(time.monotonic())
+        tick += 1
+        if tick % _DC_LOG_EVERY == 0:
+            dc_health.log_if_changed()
 
 
 def set_pool_paused(paused: bool) -> None:
@@ -583,7 +615,7 @@ def start(cfg_json: str, log_dir: str) -> Optional[str]:
             log.info("AndMTProto: CF proxy without TLS (port 80)")
         elif cfg["tls_bypass"] and _probe_strategy is None:
             log.info("AndMTProto: TLS-blocking bypass on, automatic strategy; "
-                     "using %s until the check picks one", tls_bypass.DEFAULT_STRATEGY)
+                     "using %s until the check picks one", _start_strategy(cfg).text)
         elif cfg["tls_bypass"]:
             log.info("AndMTProto: TLS-blocking bypass on: %s", _probe_strategy.text)
         else:
@@ -696,6 +728,8 @@ def status() -> str:
         "h2_errors": stats.h2_errors,
         "h2_failed": h2_rotate.failed_requests,
         "h2_rotations": h2_rotate.rotations,
+        # Per data center in the last 10 minutes: the way data came back over.
+        "dcs": dc_health.status(),
         **cf_outcomes.status_fields(),
     })
 
@@ -828,6 +862,13 @@ async def _best_strategy(options: List[Tuple[Any, List[str]]], timeout: float) -
 _PICK_FRESH_S = 120.0
 _pick_lock = threading.Lock()  # the core's loop and probe_cf's run in different threads
 _last_pick: Optional[Tuple[float, List[Tuple[Any, List[str]]], Any, Any]] = None
+
+
+def picked_strategy() -> str:
+    """The strategy the automatic check picked since start ('' if none, or
+    if it picked plain TLS): ProxyService remembers it for the network."""
+    choice = _picked
+    return choice.text if _auto_pick_on and choice not in (_UNPICKED, None, False) else ""
 
 
 def forget_cf_pick() -> None:

@@ -1,0 +1,197 @@
+"""
+How each Telegram data center (DC1-DC5) is reached right now (AndMTProto only),
+for the main screen, the problem report and the log.
+
+Telegram keeps each account on one DC and fetches media from others; through
+the shared CF proxy, DC 1, 3 and 5 often fail while 2 and 4 work, so photos
+from some chats never load while messages do. Per DC, status() says which way
+Telegram's connections got data back over in the last WINDOW_S (direct
+WebSocket, CF proxy, the user's own CF Worker, or direct TCP), or that they
+failed: no way opened, or one opened and nothing came back for FAILED_AFTER_S.
+
+install() wraps, without editing the core, the calls _handle_client makes for
+a connection (tg_ws_proxy.bridge_ws_reencrypt for the direct WebSocket,
+tg_ws_proxy.do_fallback for the rest) and the fallback steps in bridge.py
+that say which way do_fallback took. The client's writer is wrapped to count
+the bytes that came back. Review it whenever upstream changes _handle_client,
+do_fallback or the _*_fallback functions in bridge.py.
+"""
+from __future__ import annotations
+
+import collections
+import contextvars
+import logging
+import threading
+import time
+from typing import Any, Deque, Dict, List, Optional, Tuple
+
+from proxy import bridge, tg_ws_proxy
+
+log = logging.getLogger('tg-mtproto-proxy')
+
+WINDOW_S = 600.0
+# A connection that got nothing back counts as failed only if it stayed open
+# this long: Telegram often opens connections it closes again at once.
+FAILED_AFTER_S = 10.0
+_KEEP = 200  # outcomes kept per DC
+# A connection that keeps getting data counts again this often.
+MARK_EVERY_S = 60.0
+
+WS, CF, WORKER, TCP = "ws", "cf", "worker", "tcp"
+
+# Per DC: (time.monotonic(), the way that got data back, or None: failed).
+_outcomes: Dict[int, Deque[Tuple[float, Optional[str]]]] = {}
+_lock = threading.Lock()
+_route: contextvars.ContextVar[Optional[List[str]]] = contextvars.ContextVar(
+    "andmtproto_dc_route", default=None)
+_installed = False
+_last_logged = ""
+
+
+class _CountingWriter:
+    """The client's writer, noting when data comes back from Telegram (what is
+    written to it): at the first bytes and then at most every MARK_EVERY_S, so
+    a connection that stays open for hours still counts for its DC. Everything
+    else goes to the real writer."""
+
+    def __init__(self, writer: Any, dc: Any, way: Any) -> None:
+        self._andmtproto_writer = writer
+        self._andmtproto_dc = dc if isinstance(dc, int) and dc > 0 else None
+        self._andmtproto_way = way  # () -> the way the data comes over
+        self._andmtproto_marked = None
+        self.down = 0
+
+    def write(self, data: bytes) -> None:
+        self.down += len(data)
+        dc = self._andmtproto_dc
+        if dc is not None and data:
+            now = time.monotonic()
+            last = self._andmtproto_marked
+            way = self._andmtproto_way()
+            if way and (last is None or now - last >= MARK_EVERY_S):
+                self._andmtproto_marked = now
+                record(dc, way, now)
+        self._andmtproto_writer.write(data)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._andmtproto_writer, name)
+
+
+def record(dc: int, way: Optional[str], now: Optional[float] = None) -> None:
+    now = time.monotonic() if now is None else now
+    with _lock:
+        _outcomes.setdefault(dc, collections.deque(maxlen=_KEEP)).append((now, way))
+
+
+def _finish(writer: _CountingWriter, failed_at_once: bool, started: float) -> None:
+    """A connection that never got data back counts as failed for its DC if no
+    way opened at all, or one did and it stayed open FAILED_AFTER_S."""
+    dc = writer._andmtproto_dc
+    if dc is None or writer.down > 0:
+        return
+    now = time.monotonic()
+    if failed_at_once or now - started >= FAILED_AFTER_S:
+        record(dc, None, now)
+
+
+def _wrap_bridge(real_bridge: Any) -> Any:
+    """tg_ws_proxy.bridge_ws_reencrypt for the direct WebSocket, noting its DC."""
+
+    async def bridge_ws_reencrypt(reader: Any, writer: Any, ws: Any, label: Any,
+                                  ctx: Any, *args: Any, **kwargs: Any) -> Any:
+        dc = kwargs.get("dc", args[0] if args else None)
+        counted = _CountingWriter(writer, dc, lambda: WS)
+        started = time.monotonic()
+        try:
+            return await real_bridge(reader, counted, ws, label, ctx, *args, **kwargs)
+        finally:
+            _finish(counted, False, started)
+
+    return bridge_ws_reencrypt
+
+
+def _wrap_fallback(real_fallback: Any) -> Any:
+    """tg_ws_proxy.do_fallback, noting its DC and the way it took (_marking)."""
+
+    async def do_fallback(reader: Any, writer: Any, relay_init: Any, label: Any,
+                          dc: Any, *args: Any, **kwargs: Any) -> Any:
+        way: List[str] = []
+        counted = _CountingWriter(writer, dc, lambda: way[-1] if way else None)
+        started = time.monotonic()
+        token = _route.set(way)
+        no_way = False  # do_fallback said no way opened (not: the client left)
+        try:
+            ok = await real_fallback(reader, counted, relay_init, label, dc, *args, **kwargs)
+            no_way = not ok
+            return ok
+        finally:
+            _route.reset(token)
+            _finish(counted, no_way, started)
+
+    return do_fallback
+
+
+def _marking(real: Any, way: str) -> Any:
+    """`real` (a step of do_fallback) noting that the connection tries `way`."""
+
+    async def step(*args: Any, **kwargs: Any) -> Any:
+        tried = _route.get()
+        if tried is not None:
+            tried.append(way)
+        return await real(*args, **kwargs)
+
+    return step
+
+
+def install() -> None:
+    global _installed
+    if _installed:
+        return
+    _installed = True
+    tg_ws_proxy.bridge_ws_reencrypt = _wrap_bridge(tg_ws_proxy.bridge_ws_reencrypt)
+    tg_ws_proxy.do_fallback = _wrap_fallback(tg_ws_proxy.do_fallback)
+    bridge._cfproxy_worker_fallback = _marking(bridge._cfproxy_worker_fallback, WORKER)
+    bridge._cfproxy_fallback = _marking(bridge._cfproxy_fallback, CF)
+    bridge._tcp_fallback = _marking(bridge._tcp_fallback, TCP)
+    bridge.bridge_h2 = _marking(bridge.bridge_h2, CF)  # media over the CF proxy's H2
+
+
+def reset() -> None:
+    global _last_logged
+    with _lock:
+        _outcomes.clear()
+    _last_logged = ""
+
+
+def status(now: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
+    """{"2": {"way": "ws", "ok": 12, "failed": 0}, "5": {"way": None, "ok": 0,
+    "failed": 3}, ...} for the DCs Telegram used in the last WINDOW_S: "way"
+    is the way of the latest connection that got data, None if none did."""
+    now = time.monotonic() if now is None else now
+    result: Dict[str, Dict[str, Any]] = {}
+    with _lock:
+        for dc, outcomes in sorted(_outcomes.items()):
+            recent = [w for at, w in outcomes if now - at < WINDOW_S]
+            if not recent:
+                continue
+            ok = [w for w in recent if w is not None]
+            result[str(dc)] = {"way": ok[-1] if ok else None, "ok": len(ok),
+                               "failed": len(recent) - len(ok)}
+    return result
+
+
+def summary(now: Optional[float] = None) -> str:
+    """"DC2 WebSocket, DC4 CF proxy, DC5 fails" for the log; '' if none used."""
+    names = {WS: "WebSocket", CF: "CF proxy", WORKER: "own CF Worker", TCP: "TCP"}
+    return ", ".join(
+        f"DC{dc} {names.get(s['way'], s['way']) if s['way'] else 'fails'}"
+        for dc, s in status(now).items())
+
+
+def log_if_changed() -> None:
+    """Logs summary() when it differs from what was logged last."""
+    global _last_logged
+    text = summary()
+    if text and text != _last_logged:
+        _last_logged = text
+        log.info("AndMTProto: data centers in the last %d minutes: %s", int(WINDOW_S // 60), text)

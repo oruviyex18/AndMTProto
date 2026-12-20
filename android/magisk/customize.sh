@@ -29,7 +29,7 @@ cp "$MODPATH/strategy.conf" "$CONF_DIR/strategy.conf.example"
 if [ -f "$CONF_DIR/strategy.conf" ]; then
     ui_print "- Using your strategy in $CONF_DIR/strategy.conf"
 else
-    ui_print "- Using the tested default strategy"
+    ui_print "- Using the tested default strategies"
     ui_print "  (to change it: copy strategy.conf.example to strategy.conf in $CONF_DIR)"
 fi
 set_perm_recursive "$CONF_DIR" 0 0 0700 0600
