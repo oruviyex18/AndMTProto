@@ -21,7 +21,7 @@
     <string name="telegram_not_found">Telegram is not installed. Copy the link instead.</string>
     <string name="battery_hint">Battery optimisation may stop the proxy in the background. In the list that opens, find AndMTProto and turn optimisation off for it (if it isn’t listed, switch the list to all apps).</string>
     <string name="battery_button">Allow background work</string>
-    <string name="miui_background_hint">On Xiaomi (MIUI / HyperOS) the system may stop the proxy in the background. Tap “Allow background work”, pick AndMTProto, open its background activity control and choose “No restrictions”. If the card stays although it’s set, tap “Done”.</string>
+    <string name="miui_background_hint">On Xiaomi (MIUI / HyperOS) the system may stop the proxy in the background. Tap “Allow background work”, pick AndMTProto, open its background activity control and choose “No restrictions”. If the step stays unticked although it’s set, tap “Done”.</string>
     <string name="miui_autostart_hint">Autostart is off for AndMTProto, so the proxy can’t start with the phone or come back after the system stops it. Tap the button below and turn on Autostart for AndMTProto.</string>
     <string name="miui_autostart_unknown">Turn on Autostart for AndMTProto, or the proxy can’t start with the phone or come back after the system stops it. The app can’t check this setting on this phone, so tap “Done” once it’s on.</string>
     <string name="miui_button">Open Autostart settings</string>
@@ -246,4 +246,15 @@
     <string name="settings_file_write_failed">Couldn\'t save the file</string>
     <string name="settings_file_loaded">Settings loaded. Check them and leave Settings to save them.</string>
     <string name="settings_file_not_ours">This isn\'t an AndMTProto settings file</string>
+    <string name="setup_title">Set up the phone for background work</string>
+    <string name="setup_intro">These steps keep the proxy running with the screen off and start it with the phone. Each button opens the right settings; when you come back, the app ticks the step by itself.</string>
+    <string name="setup_progress">Done: %1$d/%2$d</string>
+    <string name="setup_skip">Not needed</string>
+    <string name="setup_boot_title">Start on boot</string>
+    <string name="setup_boot_hint">The proxy starts by itself when the phone is switched on, so Telegram works without opening AndMTProto first.</string>
+    <string name="setup_boot_button">Turn on</string>
+    <string name="setup_notifications_title">Notifications</string>
+    <string name="setup_notifications_hint">The notification shows that the proxy is on, and AndMTProto uses notifications to tell you about a new version. Tap the button below and allow notifications for AndMTProto.</string>
+    <string name="setup_notifications_button">Open notification settings</string>
+    <string name="setup_notifications_allow">Allow notifications</string>
 </resources>

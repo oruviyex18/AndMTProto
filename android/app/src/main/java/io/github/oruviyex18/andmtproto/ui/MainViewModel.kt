@@ -1,7 +1,6 @@
 package io.github.oruviyex18.andmtproto.ui
 
 import android.app.Application
-import android.content.Context
 import android.content.SharedPreferences
 import androidx.annotation.StringRes
 import androidx.core.content.edit
@@ -24,16 +23,14 @@ import kotlinx.coroutines.launch
 /** Saved settings, the draft being edited, and the proxy status for the screens. */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
-    private val uiPrefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    private val uiPrefs = app.uiPrefs()
 
     private val _saved = MutableStateFlow(store.load())
     private val _draft = MutableStateFlow(SettingsDraft(_saved.value))
     private val _telegramLinked = MutableStateFlow(isLinked(_saved.value))
     private val _update = MutableStateFlow(UpdateCheck.available(app))
     private val _stop = MutableStateFlow(ProxyWatch.stopToExplain(app))
-    private val backgroundDone = DoneFlag(KEY_MIUI_BACKGROUND_DONE)
-    private val autostartDone = DoneFlag(KEY_MIUI_AUTOSTART_DONE, initial = migrateMiuiDone(app))
-    private val oemAutostartFlag = DoneFlag(KEY_OEM_AUTOSTART_DONE)
+    private val _setupDone = MutableStateFlow(readSetupDone(app))
 
     /** Edits survive rotation because they live here, not in the composable. */
     val draft: StateFlow<SettingsDraft> = _draft.asStateFlow()
@@ -55,12 +52,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** "Update the app": checking GitHub (see [AppUpdater]). */
     val updater: StateFlow<AppUpdater.State> = AppUpdater.state
 
-    /** The user closed the MIUI background / Autostart card by hand (see [BatteryCard], [MiuiAutostartCard]). */
-    val miuiBackgroundDone: StateFlow<Boolean> = backgroundDone.state
-    val miuiAutostartDone: StateFlow<Boolean> = autostartDone.state
-
-    /** The user closed the autostart card of another phone maker ([OemAutostartCard]). */
-    val oemAutostartDone: StateFlow<Boolean> = oemAutostartFlag.state
+    /** Checklist steps the user ticked ("Done") or skipped ("Not needed") by hand ([SetupChecklist]). */
+    val setupDone: StateFlow<Set<SetupStep>> = _setupDone.asStateFlow()
 
     /** ProxyService may move the port on the first start (see SettingsStore.autoPort). */
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -163,29 +156,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _update.value = null
     }
 
-    fun markMiuiBackgroundDone() = backgroundDone.set()
+    /** The user ticked or skipped [step] by hand; kept for good. */
+    fun markSetupDone(step: SetupStep) {
+        uiPrefs.edit { putBoolean(setupKey(step), true) }
+        _setupDone.update { it + step }
+    }
 
-    fun markMiuiAutostartDone() = autostartDone.set()
+    /** The checklist's "Turn on" for Start on boot, keeping other unsaved edits. */
+    fun turnOnStartOnBoot() {
+        persist(_saved.value.copy(startOnBoot = true))
+        _draft.update { it.edit { copy(startOnBoot = true) } }
+    }
 
-    fun markOemAutostartDone() = oemAutostartFlag.set()
+    private fun readSetupDone(app: Application): Set<SetupStep> {
+        migrateMiuiDone(app)
+        keepEarlierChoices(app)
+        return SetupStep.entries.filterTo(mutableSetOf()) { uiPrefs.getBoolean(setupKey(it), false) }
+    }
 
-    /** A "the user closed this card" flag, kept in the ui prefs under [key]. */
-    private inner class DoneFlag(private val key: String, initial: Boolean = uiPrefs.getBoolean(key, false)) {
-        private val value = MutableStateFlow(initial)
-        val state: StateFlow<Boolean> = value.asStateFlow()
-
-        fun set() {
-            uiPrefs.edit { putBoolean(key, true) }
-            value.value = true
+    /**
+     * Once, on the first start after an update to the checklist: the earlier version's
+     * choices ([earlierChoices]) count as "Not needed". A fresh install gets every step.
+     */
+    private fun keepEarlierChoices(app: Application) {
+        if (uiPrefs.getBoolean(KEY_SETUP_SEEDED, false)) return
+        val updated = try {
+            app.packageManager.getPackageInfo(app.packageName, 0).let { it.firstInstallTime != it.lastUpdateTime }
+        } catch (_: Exception) {
+            false
         }
+        uiPrefs.edit {
+            earlierChoices(updated, _saved.value.startOnBoot).forEach { putBoolean(setupKey(it), true) }
+            putBoolean(KEY_SETUP_SEEDED, true)
+        }
+        // Earlier versions asked for notifications at the first Start without noting it.
+        if (updated) app.markNotificationsAsked()
     }
 
     /**
      * Android.3's single MIUI card had one "Done" for both settings. Both are read back
      * now, so it only still counts for Autostart where that can't be read; the old key
-     * is removed either way. Returns the Autostart "Done" state.
+     * is removed either way.
      */
-    private fun migrateMiuiDone(app: Application): Boolean {
+    private fun migrateMiuiDone(app: Application) {
         if (uiPrefs.contains(KEY_LEGACY_MIUI_DONE)) {
             val carry = uiPrefs.getBoolean(KEY_LEGACY_MIUI_DONE, false) && app.miuiAutostartEnabled() == null
             uiPrefs.edit {
@@ -193,7 +206,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (carry) putBoolean(KEY_MIUI_AUTOSTART_DONE, true)
             }
         }
-        return uiPrefs.getBoolean(KEY_MIUI_AUTOSTART_DONE, false)
     }
 
     private fun markLinked() {
@@ -222,6 +234,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_MIUI_BACKGROUND_DONE = "miui_background_done"
         const val KEY_MIUI_AUTOSTART_DONE = "miui_autostart_done"
         const val KEY_OEM_AUTOSTART_DONE = "oem_autostart_done"
+
+        /**
+         * The keys the old separate cards used are kept, so a "Done" given there still
+         * counts. Autostart's: MIUI's or another maker's, whichever this phone has.
+         */
+        fun setupKey(step: SetupStep): String = when (step) {
+            SetupStep.BACKGROUND -> KEY_MIUI_BACKGROUND_DONE
+            SetupStep.AUTOSTART -> if (isMiui) KEY_MIUI_AUTOSTART_DONE else KEY_OEM_AUTOSTART_DONE
+            SetupStep.BOOT -> "setup_boot_skipped"
+            SetupStep.NOTIFICATIONS -> "setup_notifications_skipped"
+        }
         const val KEY_LEGACY_MIUI_DONE = "miui_done"
+        const val KEY_SETUP_SEEDED = "setup_seeded"
     }
 }
