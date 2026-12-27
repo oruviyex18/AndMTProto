@@ -71,7 +71,8 @@ data class ProxyStatus(
     val dcs: Map<Int, DcStatus> = emptyMap(),
     /**
      * Per way ("ws", "cf", "worker", "tcp"): the best download speed of
-     * Telegram's own traffic in the last 10 minutes, bytes per second over 5 s.
+     * Telegram's own traffic in the last 10 minutes, bytes per second over the best
+     * 2-5 s stretch with at least 256 KB (dc_health.speeds).
      */
     val speeds: Map<String, Long> = emptyMap(),
 )

@@ -736,7 +736,7 @@ def status() -> str:
         "h2_rotations": h2_rotate.rotations,
         # Per data center in the last 10 minutes: the way data came back over.
         "dcs": dc_health.status(),
-        # Per way: the best download speed (bytes/s over 5 s) in the last 10 minutes.
+        # Per way: the best download speed in the last 10 minutes, bytes/s over 2-5 s (dc_health.speeds).
         "speeds": dc_health.speeds(),
         **cf_outcomes.status_fields(),
     })
