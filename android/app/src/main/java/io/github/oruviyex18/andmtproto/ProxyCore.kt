@@ -69,6 +69,11 @@ data class ProxyStatus(
     val h2Rotations: Int = 0,
     /** Per data center in the last 10 minutes, by DC number; see [DcStatus]. */
     val dcs: Map<Int, DcStatus> = emptyMap(),
+    /**
+     * Per way ("ws", "cf", "worker", "tcp"): the best download speed of
+     * Telegram's own traffic in the last 10 minutes, bytes per second over 5 s.
+     */
+    val speeds: Map<String, Long> = emptyMap(),
 )
 
 /**
@@ -375,6 +380,9 @@ object ProxyCore {
             h2Failed = o.optInt("h2_failed"),
             h2Rotations = o.optInt("h2_rotations"),
             dcs = parseDcs(o.optJSONObject("dcs")),
+            speeds = o.optJSONObject("speeds")?.let { s ->
+                s.keys().asSequence().associateWith { s.optLong(it) }.filterValues { it > 0 }
+            } ?: emptyMap(),
         ).also { _state.value = it }
     }
 

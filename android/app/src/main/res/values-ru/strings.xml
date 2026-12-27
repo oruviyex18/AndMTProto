@@ -230,6 +230,14 @@
     <string name="route_cut_off">отвечает за %1$d мс, но обрывается примерно после 16 КБ</string>
     <string name="route_no_answer">нет ответа</string>
     <string name="route_check_note">Каждый маршрут проверяется один раз через DC 2, поэтому результат может меняться от раза к разу. Прокси сначала использует прямой маршрут, а CF — когда он не работает.</string>
+    <string name="speed_title">Самая быстрая загрузка за 10 минут</string>
+    <string name="speed_none">Пока нечего показать: скорость измеряется на трафике самого Telegram. Откройте в Telegram видео или большой файл и проверьте ещё раз.</string>
+    <string name="speed_line">%1$s: %2$s</string>
+    <string name="speed_cf">CF-прокси</string>
+    <string name="speed_worker">Ваш CF Worker</string>
+    <string name="speed_tcp">Напрямую по TCP</string>
+    <string name="speed_mb">%1$s МБ/с</string>
+    <string name="speed_kb">%1$d КБ/с</string>
     <string name="route_again">Проверить ещё раз</string>
     <string name="route_close">Закрыть</string>
     <string name="section_transfer">Перенос настроек</string>

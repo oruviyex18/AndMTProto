@@ -234,6 +234,14 @@
     <string name="route_cut_off">answers in %1$d ms, but cuts off after about 16 KB</string>
     <string name="route_no_answer">no answer</string>
     <string name="route_check_note">Each route is checked through DC 2 once, so the result can differ from one moment to the next. The proxy uses the direct route first and the CF ones when it fails.</string>
+    <string name="speed_title">Fastest downloads in the last 10 minutes</string>
+    <string name="speed_none">Nothing yet: speeds are measured on Telegram\'s own traffic. Open a video or a large file in Telegram and check again.</string>
+    <string name="speed_line">%1$s: %2$s</string>
+    <string name="speed_cf">CF proxy</string>
+    <string name="speed_worker">Your CF Worker</string>
+    <string name="speed_tcp">Direct TCP</string>
+    <string name="speed_mb">%1$s MB/s</string>
+    <string name="speed_kb">%1$d KB/s</string>
     <string name="route_again">Check again</string>
     <string name="route_close">Close</string>
     <string name="section_transfer">Move settings</string>
