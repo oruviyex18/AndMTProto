@@ -12,9 +12,20 @@ failed: no way opened, or one opened and nothing came back for FAILED_AFTER_S.
 install() wraps, without editing the core, the calls _handle_client makes for
 a connection (tg_ws_proxy.bridge_ws_reencrypt for the direct WebSocket,
 tg_ws_proxy.do_fallback for the rest) and the fallback steps in bridge.py
-that say which way do_fallback took. The client's writer is wrapped to count
-the bytes that came back. Review it whenever upstream changes _handle_client,
-do_fallback or the _*_fallback functions in bridge.py.
+that say which way do_fallback took. The client's writer is wrapped to notice
+the data that came back.
+
+The download speeds are counted where the data arrives, not where the core
+hands it to the client: a WebSocket message or H2 answer (a file part of up to
+1 MB) goes there only once all of it is in, so on a slow way one second would
+hold what took twenty to come. So bridge.bridge_ws_reencrypt is wrapped too
+(the CF ways), the WebSocket's StreamReader is watched (_count_arrivals), and
+so are the H2 answers' chunks (_counting_chunks). TCP data goes to the client
+as it arrives, so the client's writer counts it.
+
+Review it whenever upstream changes _handle_client, do_fallback, the
+_*_fallback functions or bridge_ws_reencrypt in bridge.py, RawWebSocket.reader,
+or _ResponseStream in h2_transport.py.
 """
 from __future__ import annotations
 
@@ -25,7 +36,7 @@ import threading
 import time
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
-from proxy import bridge, tg_ws_proxy
+from proxy import bridge, h2_transport, tg_ws_proxy
 
 log = logging.getLogger('tg-mtproto-proxy')
 
@@ -43,14 +54,12 @@ FAILING_AFTER = 3
 
 WS, CF, WORKER, TCP = "ws", "cf", "worker", "tcp"
 
-# Download speed per way: bytes that came back from Telegram, all of the way's
+# Download speed per way: bytes that arrived from Telegram, all of the way's
 # connections together, per whole second, for the last WINDOW_S. speeds()
 # reports the best rate over SPEED_MIN_SPAN_S to SPEED_SPAN_S seconds in a row
 # that carried at least SPEED_MIN_BYTES, so a photo counts at about its own
 # speed and a few KB of messages don't count as a speed at all. Not one second
-# alone: the core hands each WebSocket message (a file part of up to 1 MB) to
-# the client only once all of it has arrived, so one second can hold a part
-# that took two or three to come.
+# alone: after a pause the system can hand over at once what came before.
 SPEED_SPAN_S = 5
 SPEED_MIN_SPAN_S = 2
 SPEED_MIN_BYTES = 256 * 1024
@@ -85,7 +94,7 @@ class _CountingWriter:
             now = time.monotonic()
             last = self._andmtproto_marked
             way = self._andmtproto_way()
-            if way:
+            if way == TCP:  # the other ways count as the data arrives
                 count_bytes(way, len(data), now)
             if way and (last is None or now - last >= MARK_EVERY_S):
                 self._andmtproto_marked = now
@@ -103,7 +112,7 @@ def record(dc: int, way: Optional[str], now: Optional[float] = None) -> None:
 
 
 def count_bytes(way: str, size: int, now: Optional[float] = None) -> None:
-    """`size` bytes came back from Telegram over `way`."""
+    """`size` bytes arrived from Telegram over `way`."""
     now = time.monotonic() if now is None else now
     second = int(now)
     with _lock:
@@ -164,6 +173,47 @@ def _finish(writer: _CountingWriter, failed_at_once: bool, started: float) -> No
         record(dc, None, now)
 
 
+def _count_arrivals(ws: Any, way: str) -> None:
+    """Counts what the WebSocket's connection receives from now on, as it comes."""
+    reader = getattr(ws, "reader", None)
+    feed = getattr(reader, "feed_data", None)
+    if feed is None:
+        return
+
+    def feed_data(data: bytes) -> None:
+        if data:
+            count_bytes(way, len(data))
+        feed(data)
+
+    reader.feed_data = feed_data
+
+
+def _wrap_fallback_bridge(real_bridge: Any) -> Any:
+    """bridge.bridge_ws_reencrypt, which the CF proxy and CF Worker steps of
+    do_fallback call, counting the speed of the way they took."""
+
+    async def bridge_ws_reencrypt(reader: Any, writer: Any, ws: Any,
+                                  *args: Any, **kwargs: Any) -> Any:
+        tried = _route.get()
+        if tried:
+            _count_arrivals(ws, tried[-1])
+        return await real_bridge(reader, writer, ws, *args, **kwargs)
+
+    return bridge_ws_reencrypt
+
+
+def _counting_chunks(real_iter: Any) -> Any:
+    """h2_transport._ResponseStream.__aiter__, counting each chunk of an answer
+    as it arrives. Only the CF proxy's media goes over H2."""
+
+    async def __aiter__(self: Any) -> Any:
+        async for chunk in real_iter(self):
+            count_bytes(CF, len(chunk))
+            yield chunk
+
+    return __aiter__
+
+
 def _wrap_bridge(real_bridge: Any) -> Any:
     """tg_ws_proxy.bridge_ws_reencrypt for the direct WebSocket, noting its DC."""
 
@@ -171,6 +221,8 @@ def _wrap_bridge(real_bridge: Any) -> Any:
                                   ctx: Any, *args: Any, **kwargs: Any) -> Any:
         dc = kwargs.get("dc", args[0] if args else None)
         counted = _CountingWriter(writer, dc, lambda: WS)
+        if counted._andmtproto_dc is not None:
+            _count_arrivals(ws, WS)
         started = time.monotonic()
         try:
             return await real_bridge(reader, counted, ws, label, ctx, *args, **kwargs)
@@ -191,7 +243,7 @@ def _wrap_fallback(real_fallback: Any) -> Any:
         counted = _CountingWriter(writer, None if is_test_dc else dc,
                                   lambda: way[-1] if way else None)
         started = time.monotonic()
-        token = _route.set(way)
+        token = _route.set(None if is_test_dc else way)
         no_way = False  # do_fallback said no way opened (not: the client left)
         try:
             ok = await real_fallback(reader, counted, relay_init, label, dc, *args, **kwargs)
@@ -222,6 +274,9 @@ def install() -> None:
         return
     _installed = True
     tg_ws_proxy.bridge_ws_reencrypt = _wrap_bridge(tg_ws_proxy.bridge_ws_reencrypt)
+    bridge.bridge_ws_reencrypt = _wrap_fallback_bridge(bridge.bridge_ws_reencrypt)
+    stream = h2_transport._ResponseStream
+    stream.__aiter__ = _counting_chunks(stream.__aiter__)
     tg_ws_proxy.do_fallback = _wrap_fallback(tg_ws_proxy.do_fallback)
     bridge._cfproxy_worker_fallback = _marking(bridge._cfproxy_worker_fallback, WORKER)
     bridge._cfproxy_fallback = _marking(bridge._cfproxy_fallback, CF)
