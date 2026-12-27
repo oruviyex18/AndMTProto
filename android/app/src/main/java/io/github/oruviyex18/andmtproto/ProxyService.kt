@@ -141,6 +141,9 @@ class ProxyService : Service() {
             connectivity.registerDefaultNetworkCallback(networkCallback)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Cannot follow network changes", e)
+            // Nothing would tell when the network is up: don't wait for it.
+            networkLost = false
+            startedWithoutNetwork = false
         }
         // Before the first start, so a core started with the screen off starts paused.
         screenPaused = !getSystemService(PowerManager::class.java).isInteractive

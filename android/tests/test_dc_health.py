@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(ROOT, 'android', 'app', 'src', 'main', 'python')
 
 import android_entry  # noqa: E402,F401  (installs dc_health on the core)
 import dc_health  # noqa: E402
-from proxy import bridge, tg_ws_proxy  # noqa: E402
+from proxy import bridge, h2_transport, tg_ws_proxy  # noqa: E402
 
 
 class FakeWriter:
@@ -43,6 +43,8 @@ def clock(monkeypatch):
 
 def test_installed_on_the_core():
     assert tg_ws_proxy.bridge_ws_reencrypt.__qualname__.startswith("_wrap_bridge")
+    assert bridge.bridge_ws_reencrypt.__qualname__.startswith("_wrap_fallback_bridge")
+    assert h2_transport._ResponseStream.__aiter__.__qualname__.startswith("_counting_chunks")
     assert tg_ws_proxy.do_fallback.__qualname__.startswith("_wrap_fallback")
     for step in (bridge._cfproxy_fallback, bridge._cfproxy_worker_fallback,
                  bridge._tcp_fallback, bridge.bridge_h2):
@@ -204,7 +206,7 @@ def test_a_dc_with_a_live_connection_isnt_failing(clock):
 def test_speed_is_the_best_stretch_with_enough_data():
     dc_health.reset()
     # 1 MB/s for 5 s on WebSocket, then a 3 MB photo within a single second:
-    # it counts over 2 s, as its parts may have taken that long to arrive.
+    # it counts over 2 s.
     for t in range(100, 105):
         dc_health.count_bytes(dc_health.WS, 1_000_000, t + 0.5)
     dc_health.count_bytes(dc_health.WS, 3_000_000, 200.5)
@@ -233,13 +235,112 @@ def test_speed_leaves_out_the_current_second_and_old_data():
     assert dc_health.speed_summary() == ""
 
 
-def test_connection_data_counts_toward_its_way():
+def _slow_reader(clock, rate, seconds):
+    """A StreamReader and a coroutine that feeds it `rate` bytes a second."""
+    reader = asyncio.StreamReader()
+
+    async def feed():
+        for _ in range(seconds):
+            clock[0] += 1
+            reader.feed_data(b"x" * rate)
+            await asyncio.sleep(0)
+
+    return reader, feed
+
+
+@pytest.mark.parametrize("way", [dc_health.WS, dc_health.CF, dc_health.WORKER])
+def test_a_slow_websocket_message_counts_as_it_arrives(clock, way):
+    """A 1 MB message at 50 KB/s reaches the client in one go after 20 s; its
+    speed is 50 KB/s, not 1 MB over the 2 s around its delivery."""
+
+    async def run():
+        reader, feed = _slow_reader(clock, 50_000, 20)
+
+        class Ws:
+            pass
+
+        ws = Ws()
+        ws.reader = reader
+
+        async def real(_reader, w, ws, *args, **kwargs):
+            feeding = asyncio.ensure_future(feed())
+            w.write(await ws.reader.readexactly(1_000_000))
+            await feeding
+
+        writer = FakeWriter()
+        if way == dc_health.WS:
+            await dc_health._wrap_bridge(real)(None, writer, ws, "x", None, dc=2)
+        else:
+            async def step(w):
+                await dc_health._wrap_fallback_bridge(real)(None, w, ws, "x", None, dc=2)
+
+            async def fallback(_reader, w, relay_init, label, dc, *args, **kwargs):
+                await dc_health._marking(step, way)(w)
+                return True
+
+            await dc_health._wrap_fallback(fallback)(None, writer, b"", "x", 2, False)
+        assert len(writer.written) == 1_000_000
+
+    asyncio.run(run())
+    clock[0] += 2
+    assert dc_health.speeds() == {way: 50_000}
+
+
+def test_a_test_dc_has_no_speed(clock):
+    async def run():
+        reader = asyncio.StreamReader()
+
+        class Ws:
+            pass
+
+        ws = Ws()
+        ws.reader = reader
+
+        async def real(*args, **kwargs):
+            reader.feed_data(b"x" * 500_000)
+
+        async def step():
+            await dc_health._wrap_fallback_bridge(real)(None, None, ws, "x", None, dc=2)
+
+        async def fallback(*args, **kwargs):
+            await dc_health._marking(step, dc_health.WORKER)()
+            return True
+
+        await dc_health._wrap_fallback(fallback)(None, FakeWriter(), b"", "x", 2, True)
+
+    asyncio.run(run())
+    clock[0] += 5
+    assert dc_health.speeds() == {}
+
+
+def test_h2_answers_count_chunk_by_chunk(clock):
+    class Connection:
+        def consumed(self, stream, credit):
+            pass
+
+    async def run():
+        stream = h2_transport._ResponseStream(Connection(), 1, 60)
+        for _ in range(20):
+            stream.chunks.append((b"x" * 50_000, 50_000))
+        stream.ended = True
+        got = 0
+        async for chunk in stream:
+            got += len(chunk)
+            clock[0] += 1
+        assert got == 1_000_000
+
+    asyncio.run(run())
+    clock[0] += 2
+    assert dc_health.speeds() == {dc_health.CF: 50_000}
+
+
+def test_tcp_data_counts_as_it_is_passed_on():
     dc_health.reset()
 
     class Sink:
         def write(self, data):
             pass
 
-    w = dc_health._CountingWriter(Sink(), 2, lambda: dc_health.CF)
+    w = dc_health._CountingWriter(Sink(), 2, lambda: dc_health.TCP)
     w.write(b"x" * 20_000)
-    assert dc_health.speeds(now=time.monotonic() + 1)[dc_health.CF] > 0
+    assert dc_health.speeds(now=time.monotonic() + 1)[dc_health.TCP] > 0
