@@ -227,6 +227,8 @@ def test_speed_leaves_out_the_current_second_and_old_data():
     # 500 KB in one second: counted over at least 2 s.
     assert dc_health.speeds(now=11.0) == {dc_health.WS: 250_000}
     assert dc_health.speeds(now=10.5 + dc_health.WINDOW_S + 2) == {}
+    dc_health.count_bytes(dc_health.TCP, 3, 20.5)  # 3 bytes: under 1 byte a second
+    assert dc_health.TCP not in dc_health.speeds(now=30.0)
     dc_health.reset()
     assert dc_health.speed_summary() == ""
 

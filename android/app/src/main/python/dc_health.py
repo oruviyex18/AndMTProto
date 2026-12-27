@@ -119,7 +119,7 @@ def speeds(now: Optional[float] = None) -> Dict[str, int]:
     that came back in the last WINDOW_S (the current, unfinished second left
     out): over SPEED_MIN_SPAN_S to SPEED_SPAN_S whole seconds in a row with at least
     SPEED_MIN_BYTES, or, where no stretch had that much, the best SPEED_SPAN_S
-    average. Ways with no data are left out."""
+    average. Ways with no data, or under 1 byte a second, are left out."""
     now = time.monotonic() if now is None else now
     current = int(now)
     result: Dict[str, int] = {}
@@ -137,7 +137,8 @@ def speeds(now: Optional[float] = None) -> Dict[str, int]:
                         best = max(best, total // (i + 1))
                 if total < SPEED_MIN_BYTES:  # a slow way: its 5 s average
                     best = max(best, total // SPEED_SPAN_S)
-            result[way] = best
+            if best > 0:
+                result[way] = best
     return result
 
 
