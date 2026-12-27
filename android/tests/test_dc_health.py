@@ -224,8 +224,8 @@ def test_speed_leaves_out_the_current_second_and_old_data():
     dc_health.reset()
     dc_health.count_bytes(dc_health.WS, 500_000, 10.5)
     assert dc_health.speeds(now=10.9) == {}  # second 10 hasn't finished
-    # 500 KB in one second: under 256 KB a second over two, so the 5 s average.
-    assert dc_health.speeds(now=11.0) == {dc_health.WS: 100_000}
+    # 500 KB in one second: counted over at least 2 s.
+    assert dc_health.speeds(now=11.0) == {dc_health.WS: 250_000}
     assert dc_health.speeds(now=10.5 + dc_health.WINDOW_S + 2) == {}
     dc_health.reset()
     assert dc_health.speed_summary() == ""
