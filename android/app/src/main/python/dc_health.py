@@ -45,10 +45,14 @@ WS, CF, WORKER, TCP = "ws", "cf", "worker", "tcp"
 
 # Download speed per way: bytes that came back from Telegram, all of the way's
 # connections together, per whole second, for the last WINDOW_S. speeds()
-# reports the best rate over 1 to SPEED_SPAN_S seconds in a row that carried at
-# least SPEED_MIN_BYTES, so a photo that arrived in one second counts at its
-# own speed and a few KB of messages don't count as a speed at all.
+# reports the best rate over SPEED_MIN_SPAN_S to SPEED_SPAN_S seconds in a row
+# that carried at least SPEED_MIN_BYTES, so a photo counts at about its own
+# speed and a few KB of messages don't count as a speed at all. Not one second
+# alone: the core hands each WebSocket message (a file part of up to 1 MB) to
+# the client only once all of it has arrived, so one second can hold a part
+# that took two or three to come.
 SPEED_SPAN_S = 5
+SPEED_MIN_SPAN_S = 2
 SPEED_MIN_BYTES = 256 * 1024
 _bytes: Dict[str, Dict[int, int]] = {}
 
@@ -113,7 +117,7 @@ def count_bytes(way: str, size: int, now: Optional[float] = None) -> None:
 def speeds(now: Optional[float] = None) -> Dict[str, int]:
     """{"ws": 2100000, "cf": 640000, ...}: per way, the most bytes per second
     that came back in the last WINDOW_S (the current, unfinished second left
-    out): over 1 to SPEED_SPAN_S whole seconds in a row with at least
+    out): over SPEED_MIN_SPAN_S to SPEED_SPAN_S whole seconds in a row with at least
     SPEED_MIN_BYTES, or, where no stretch had that much, the best SPEED_SPAN_S
     average. Ways with no data are left out."""
     now = time.monotonic() if now is None else now
@@ -129,7 +133,7 @@ def speeds(now: Optional[float] = None) -> Dict[str, int]:
                 total = 0
                 for i in range(SPEED_SPAN_S):
                     total += timed.get(t + i, 0)
-                    if total >= SPEED_MIN_BYTES:
+                    if i + 1 >= SPEED_MIN_SPAN_S and total >= SPEED_MIN_BYTES:
                         best = max(best, total // (i + 1))
                 if total < SPEED_MIN_BYTES:  # a slow way: its 5 s average
                     best = max(best, total // SPEED_SPAN_S)

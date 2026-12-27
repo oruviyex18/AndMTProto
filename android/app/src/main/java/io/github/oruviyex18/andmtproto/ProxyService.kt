@@ -38,6 +38,9 @@ class ProxyService : Service() {
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private var network: Network? = null
     private var networkLost = false
+
+    /** The service started with no network; the first one isn't a return ([onDefaultNetwork]). */
+    private var startedWithoutNetwork = false
     private var pendingRestart: Job? = null
 
     /** The network the running core started on, and whether it was lost since. */
@@ -130,7 +133,10 @@ class ProxyService : Service() {
         // Started with no network at all (airplane mode, or at boot before Wi-Fi is up):
         // as after a loss, the pool waits and the first network restarts the core.
         // Set before the callback is registered, so its first report sees it.
-        if (connectivity.activeNetwork == null) networkLost = true
+        if (connectivity.activeNetwork == null) {
+            networkLost = true
+            startedWithoutNetwork = true
+        }
         try {
             connectivity.registerDefaultNetworkCallback(networkCallback)
         } catch (e: RuntimeException) {
@@ -680,9 +686,13 @@ class ProxyService : Service() {
         if (previous == null && !networkLost) return // the first report after the service starts
         val back = networkLost
         ProxyCore.note(
-            if (back) "Network is back (${describeNetwork(n)})"
-            else "Network changed to ${describeNetwork(n)}"
+            when {
+                startedWithoutNetwork -> "Network is up (${describeNetwork(n)})"
+                back -> "Network is back (${describeNetwork(n)})"
+                else -> "Network changed to ${describeNetwork(n)}"
+            }
         )
+        startedWithoutNetwork = false
         networkLost = false
         applyPoolPause()
         forgetCfCheck()

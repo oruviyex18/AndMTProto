@@ -203,7 +203,8 @@ def test_a_dc_with_a_live_connection_isnt_failing(clock):
 
 def test_speed_is_the_best_stretch_with_enough_data():
     dc_health.reset()
-    # 1 MB/s for 5 s on WebSocket, then a 3 MB photo within a single second.
+    # 1 MB/s for 5 s on WebSocket, then a 3 MB photo within a single second:
+    # it counts over 2 s, as its parts may have taken that long to arrive.
     for t in range(100, 105):
         dc_health.count_bytes(dc_health.WS, 1_000_000, t + 0.5)
     dc_health.count_bytes(dc_health.WS, 3_000_000, 200.5)
@@ -213,17 +214,18 @@ def test_speed_is_the_best_stretch_with_enough_data():
     # Only a few KB: no stretch reaches 256 KB, so the 5 s average.
     dc_health.count_bytes(dc_health.CF, 50_000, 150.2)
     speeds = dc_health.speeds(now=300.0)
-    assert speeds[dc_health.WS] == 3_000_000
+    assert speeds[dc_health.WS] == 1_500_000
     assert speeds[dc_health.WORKER] == 100_000
     assert speeds[dc_health.CF] == 10_000
-    assert dc_health.speed_summary(now=300.0).startswith("WebSocket 3.0 MB/s")
+    assert dc_health.speed_summary(now=300.0).startswith("WebSocket 1.5 MB/s")
 
 
 def test_speed_leaves_out_the_current_second_and_old_data():
     dc_health.reset()
     dc_health.count_bytes(dc_health.WS, 500_000, 10.5)
     assert dc_health.speeds(now=10.9) == {}  # second 10 hasn't finished
-    assert dc_health.speeds(now=11.0) == {dc_health.WS: 500_000}
+    # 500 KB in one second: under 256 KB a second over two, so the 5 s average.
+    assert dc_health.speeds(now=11.0) == {dc_health.WS: 100_000}
     assert dc_health.speeds(now=10.5 + dc_health.WINDOW_S + 2) == {}
     dc_health.reset()
     assert dc_health.speed_summary() == ""
