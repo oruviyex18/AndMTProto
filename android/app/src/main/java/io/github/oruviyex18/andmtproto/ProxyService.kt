@@ -38,6 +38,9 @@ class ProxyService : Service() {
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private var network: Network? = null
     private var networkLost = false
+
+    /** The service started with no network; the first one isn't a return ([onDefaultNetwork]). */
+    private var startedWithoutNetwork = false
     private var pendingRestart: Job? = null
 
     /** The network the running core started on, and whether it was lost since. */
@@ -101,6 +104,18 @@ class ProxyService : Service() {
     /** Pauses the WebSocket pool a while after the screen goes off; see [onScreen]. */
     private var poolPause: Job? = null
 
+    /** The screen has been off for [POOL_PAUSE_DELAY_MS]; see [onScreen]. */
+    private var screenPaused = false
+
+    /**
+     * The pool waits while the screen is off ([screenPaused]) or the phone has no
+     * network at all: with none, the core would retry every pool connection every
+     * second until it's back, keeping the CPU awake for nothing.
+     */
+    private fun applyPoolPause() {
+        ProxyCore.setPoolPaused(poolPaused(screenPaused, networkLost))
+    }
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -115,13 +130,21 @@ class ProxyService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        // Started with no network at all (airplane mode, or at boot before Wi-Fi is up):
+        // as after a loss, the pool waits and the first network restarts the core.
+        // Set before the callback is registered, so its first report sees it.
+        if (connectivity.activeNetwork == null) {
+            networkLost = true
+            startedWithoutNetwork = true
+        }
         try {
             connectivity.registerDefaultNetworkCallback(networkCallback)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Cannot follow network changes", e)
         }
         // Before the first start, so a core started with the screen off starts paused.
-        ProxyCore.setPoolPaused(!getSystemService(PowerManager::class.java).isInteractive)
+        screenPaused = !getSystemService(PowerManager::class.java).isInteractive
+        applyPoolPause()
         // Screen broadcasts come only from the system, which still reaches a not-exported receiver.
         val screen = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -141,11 +164,13 @@ class ProxyService : Service() {
     private fun onScreen(on: Boolean) {
         poolPause?.cancel()
         if (on) {
-            ProxyCore.setPoolPaused(false)
+            screenPaused = false
+            applyPoolPause()
         } else {
             poolPause = scope.launch {
                 delay(POOL_PAUSE_DELAY_MS)
-                ProxyCore.setPoolPaused(true)
+                screenPaused = true
+                applyPoolPause()
             }
         }
     }
@@ -374,6 +399,7 @@ class ProxyService : Service() {
         val stuck = stalls.update(status, now)
         if (stalls.progressed && ProxyCore.stalled.value) ProxyCore.setStalled(false)
         if (!stuck) return false
+        if (networkLost) return false // nothing can get through; the network's return restarts the core
         if (cfCheckJob?.isActive == true) return false // its result decides what comes next
         val on = network ?: connectivity.activeNetwork
         val step = cfStallStep(
@@ -660,10 +686,15 @@ class ProxyService : Service() {
         if (previous == null && !networkLost) return // the first report after the service starts
         val back = networkLost
         ProxyCore.note(
-            if (back) "Network is back (${describeNetwork(n)})"
-            else "Network changed to ${describeNetwork(n)}"
+            when {
+                startedWithoutNetwork -> "Network is up (${describeNetwork(n)})"
+                back -> "Network is back (${describeNetwork(n)})"
+                else -> "Network changed to ${describeNetwork(n)}"
+            }
         )
+        startedWithoutNetwork = false
         networkLost = false
+        applyPoolPause()
         forgetCfCheck()
         // Networks flap while switching: Wi-Fi reconnected 3 times in 20 s once, and
         // weak Wi-Fi swapped with mobile data every ~12 s on 16 Nov. A return after a
@@ -692,7 +723,8 @@ class ProxyService : Service() {
         lostSinceStart = true
         pendingRestart?.cancel()
         forgetCfCheck()
-        ProxyCore.note("Network lost; waiting for it to come back")
+        applyPoolPause()
+        ProxyCore.note("Network lost; waiting for it to come back (connection pool paused)")
     }
 
     /** The last CF check was for a network the phone has left: its cards and status go. */
@@ -819,3 +851,6 @@ class ProxyService : Service() {
             private set
     }
 }
+
+/** Whether the core's WebSocket pool waits: the screen has been off a while, or there's no network. */
+internal fun poolPaused(screenPaused: Boolean, networkLost: Boolean): Boolean = screenPaused || networkLost

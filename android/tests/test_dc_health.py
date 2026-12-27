@@ -2,6 +2,7 @@
 import asyncio
 import os
 import sys
+import time
 
 import pytest
 
@@ -198,3 +199,47 @@ def test_a_dc_with_a_live_connection_isnt_failing(clock):
     assert dc_health.status()["2"]["way"] == "ws"  # data came back under a minute ago
     clock[0] += dc_health.MARK_EVERY_S
     assert dc_health.status()["2"]["way"] is None  # no new mark: it went quiet too
+
+
+def test_speed_is_the_best_stretch_with_enough_data():
+    dc_health.reset()
+    # 1 MB/s for 5 s on WebSocket, then a 3 MB photo within a single second:
+    # it counts over 2 s, as its parts may have taken that long to arrive.
+    for t in range(100, 105):
+        dc_health.count_bytes(dc_health.WS, 1_000_000, t + 0.5)
+    dc_health.count_bytes(dc_health.WS, 3_000_000, 200.5)
+    # 100 KB a second for 3 s: never 256 KB in one second, 300 KB over three.
+    for t in range(150, 153):
+        dc_health.count_bytes(dc_health.WORKER, 100_000, t + 0.5)
+    # Only a few KB: no stretch reaches 256 KB, so the 5 s average.
+    dc_health.count_bytes(dc_health.CF, 50_000, 150.2)
+    speeds = dc_health.speeds(now=300.0)
+    assert speeds[dc_health.WS] == 1_500_000
+    assert speeds[dc_health.WORKER] == 100_000
+    assert speeds[dc_health.CF] == 10_000
+    assert dc_health.speed_summary(now=300.0).startswith("WebSocket 1.5 MB/s")
+
+
+def test_speed_leaves_out_the_current_second_and_old_data():
+    dc_health.reset()
+    dc_health.count_bytes(dc_health.WS, 500_000, 10.5)
+    assert dc_health.speeds(now=10.9) == {}  # second 10 hasn't finished
+    # 500 KB in one second: counted over at least 2 s.
+    assert dc_health.speeds(now=11.0) == {dc_health.WS: 250_000}
+    assert dc_health.speeds(now=10.5 + dc_health.WINDOW_S + 2) == {}
+    dc_health.count_bytes(dc_health.TCP, 3, 20.5)  # 3 bytes: under 1 byte a second
+    assert dc_health.TCP not in dc_health.speeds(now=30.0)
+    dc_health.reset()
+    assert dc_health.speed_summary() == ""
+
+
+def test_connection_data_counts_toward_its_way():
+    dc_health.reset()
+
+    class Sink:
+        def write(self, data):
+            pass
+
+    w = dc_health._CountingWriter(Sink(), 2, lambda: dc_health.CF)
+    w.write(b"x" * 20_000)
+    assert dc_health.speeds(now=time.monotonic() + 1)[dc_health.CF] > 0

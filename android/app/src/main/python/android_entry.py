@@ -453,6 +453,7 @@ def _bad_handshakes_recent(now: float) -> int:
 
 
 _DC_LOG_EVERY = 6  # samples: the data centers' line at most once a minute
+_SPEED_LOG_EVERY = 60  # samples: the download speeds' line every 10 minutes
 
 
 async def _sample_connections() -> None:
@@ -463,6 +464,11 @@ async def _sample_connections() -> None:
         tick += 1
         if tick % _DC_LOG_EVERY == 0:
             dc_health.log_if_changed()
+        if tick % _SPEED_LOG_EVERY == 0:
+            speeds = dc_health.speed_summary()
+            if speeds:
+                log.info("AndMTProto: fastest downloads in the last %d minutes: %s",
+                         int(dc_health.WINDOW_S // 60), speeds)
 
 
 def set_pool_paused(paused: bool) -> None:
@@ -730,6 +736,8 @@ def status() -> str:
         "h2_rotations": h2_rotate.rotations,
         # Per data center in the last 10 minutes: the way data came back over.
         "dcs": dc_health.status(),
+        # Per way: the best download speed in the last 10 minutes, bytes/s over 2-5 s (dc_health.speeds).
+        "speeds": dc_health.speeds(),
         **cf_outcomes.status_fields(),
     })
 

@@ -43,6 +43,19 @@ FAILING_AFTER = 3
 
 WS, CF, WORKER, TCP = "ws", "cf", "worker", "tcp"
 
+# Download speed per way: bytes that came back from Telegram, all of the way's
+# connections together, per whole second, for the last WINDOW_S. speeds()
+# reports the best rate over SPEED_MIN_SPAN_S to SPEED_SPAN_S seconds in a row
+# that carried at least SPEED_MIN_BYTES, so a photo counts at about its own
+# speed and a few KB of messages don't count as a speed at all. Not one second
+# alone: the core hands each WebSocket message (a file part of up to 1 MB) to
+# the client only once all of it has arrived, so one second can hold a part
+# that took two or three to come.
+SPEED_SPAN_S = 5
+SPEED_MIN_SPAN_S = 2
+SPEED_MIN_BYTES = 256 * 1024
+_bytes: Dict[str, Dict[int, int]] = {}
+
 # Per DC: (time.monotonic(), the way that got data back, or None: failed).
 _outcomes: Dict[int, Deque[Tuple[float, Optional[str]]]] = {}
 _lock = threading.Lock()
@@ -72,6 +85,8 @@ class _CountingWriter:
             now = time.monotonic()
             last = self._andmtproto_marked
             way = self._andmtproto_way()
+            if way:
+                count_bytes(way, len(data), now)
             if way and (last is None or now - last >= MARK_EVERY_S):
                 self._andmtproto_marked = now
                 record(dc, way, now)
@@ -85,6 +100,57 @@ def record(dc: int, way: Optional[str], now: Optional[float] = None) -> None:
     now = time.monotonic() if now is None else now
     with _lock:
         _outcomes.setdefault(dc, collections.deque(maxlen=_KEEP)).append((now, way))
+
+
+def count_bytes(way: str, size: int, now: Optional[float] = None) -> None:
+    """`size` bytes came back from Telegram over `way`."""
+    now = time.monotonic() if now is None else now
+    second = int(now)
+    with _lock:
+        seconds = _bytes.setdefault(way, {})
+        seconds[second] = seconds.get(second, 0) + size
+        if len(seconds) > WINDOW_S + SPEED_SPAN_S:
+            for old in [t for t in seconds if t <= now - WINDOW_S]:
+                del seconds[old]
+
+
+def speeds(now: Optional[float] = None) -> Dict[str, int]:
+    """{"ws": 2100000, "cf": 640000, ...}: per way, the most bytes per second
+    that came back in the last WINDOW_S (the current, unfinished second left
+    out): over SPEED_MIN_SPAN_S to SPEED_SPAN_S whole seconds in a row with at least
+    SPEED_MIN_BYTES, or, where no stretch had that much, the best SPEED_SPAN_S
+    average. Ways with no data, or under 1 byte a second, are left out."""
+    now = time.monotonic() if now is None else now
+    current = int(now)
+    result: Dict[str, int] = {}
+    with _lock:
+        for way, seconds in _bytes.items():
+            timed = {t: b for t, b in seconds.items() if now - WINDOW_S <= t < current}
+            if not timed:
+                continue
+            best = 0
+            for t in timed:
+                total = 0
+                for i in range(SPEED_SPAN_S):
+                    total += timed.get(t + i, 0)
+                    if i + 1 >= SPEED_MIN_SPAN_S and total >= SPEED_MIN_BYTES:
+                        best = max(best, total // (i + 1))
+                if total < SPEED_MIN_BYTES:  # a slow way: its 5 s average
+                    best = max(best, total // SPEED_SPAN_S)
+            if best > 0:
+                result[way] = best
+    return result
+
+
+def _speed_text(value: int) -> str:
+    return f"{value / 1e6:.1f} MB/s" if value >= 1e6 else f"{max(1, value // 1000)} KB/s"
+
+
+def speed_summary(now: Optional[float] = None) -> str:
+    """"WebSocket 2.1 MB/s, CF proxy 640 KB/s" for the log; '' if nothing came back."""
+    names = {WS: "WebSocket", CF: "CF proxy", WORKER: "own CF Worker", TCP: "TCP"}
+    return ", ".join(f"{names.get(w, w)} {_speed_text(v)}"
+                     for w, v in sorted(speeds(now).items(), key=lambda kv: -kv[1]))
 
 
 def _finish(writer: _CountingWriter, failed_at_once: bool, started: float) -> None:
@@ -167,6 +233,7 @@ def reset() -> None:
     global _last_logged
     with _lock:
         _outcomes.clear()
+        _bytes.clear()
     _last_logged = ""
 
 

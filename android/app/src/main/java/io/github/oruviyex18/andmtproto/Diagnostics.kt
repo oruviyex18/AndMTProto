@@ -131,12 +131,22 @@ internal fun ipv4Network(address: ByteArray, prefix: Int): String {
     return (3 downTo 0).joinToString(".") { ((net shr (it * 8)) and 0xFF).toString() }
 }
 
+/** The report's names for the ways in [DcStatus.way] and [ProxyStatus.speeds]. */
+private val wayNames = mapOf("ws" to "WebSocket", "cf" to "CF proxy", "worker" to "own CF Worker", "tcp" to "TCP")
+
+/** "WebSocket 2.1 MB/s, CF proxy 640 KB/s": [ProxyStatus.speeds] for the report; "none" when empty. */
+internal fun speedSummary(speeds: Map<String, Long>): String =
+    if (speeds.isEmpty()) "none"
+    else speeds.entries.sortedByDescending { it.value }.joinToString(", ") { (way, v) ->
+        val name = wayNames[way] ?: way
+        if (v >= 1_000_000) "$name %.1f MB/s".format(java.util.Locale.ROOT, v / 1e6) else "$name ${maxOf(1, v / 1000)} KB/s"
+    }
+
 /** "DC2 WebSocket (12), DC5 fails (3)": [ProxyStatus.dcs] for the report; "none used" when empty. */
 internal fun dcSummary(dcs: Map<Int, DcStatus>): String {
     if (dcs.isEmpty()) return "none used"
-    val names = mapOf("ws" to "WebSocket", "cf" to "CF proxy", "worker" to "own CF Worker", "tcp" to "TCP")
     return dcs.entries.joinToString(", ") { (dc, s) ->
-        val way = s.way?.let { names[it] ?: it } ?: "fails"
+        val way = s.way?.let { wayNames[it] ?: it } ?: "fails"
         // ok: data came back (once a minute at most per connection); failed: connections.
         "DC$dc $way (data back ${s.ok}×, failed connections: ${s.failed})"
     }
@@ -188,6 +198,7 @@ internal fun Context.diagnosticReport(): String {
                 (if (settings.h2 && ProxyService.h2OffOn(network)) "; off on this network for now (kept failing)" else "")
         )
         appendLine("Data centers, last 10 minutes: ${dcSummary(status.dcs)}")
+        appendLine("Fastest downloads, last 10 minutes: ${speedSummary(status.speeds)}")
         check?.let {
             appendLine(
                 "CF check: ${it.networkLabel} at ${at(it.atMillis)}: ${it.chosen ?: "nothing works"}" +
