@@ -45,9 +45,11 @@ WS, CF, WORKER, TCP = "ws", "cf", "worker", "tcp"
 
 # Download speed per way: bytes that came back from Telegram, all of the way's
 # connections together, per whole second, for the last WINDOW_S. speeds()
-# reports the best SPEED_SPAN_S in a row, so one burst of a few KB doesn't
-# count as a speed and a long download does.
+# reports the best rate over 1 to SPEED_SPAN_S seconds in a row that carried at
+# least SPEED_MIN_BYTES, so a photo that arrived in one second counts at its
+# own speed and a few KB of messages don't count as a speed at all.
 SPEED_SPAN_S = 5
+SPEED_MIN_BYTES = 256 * 1024
 _bytes: Dict[str, Dict[int, int]] = {}
 
 # Per DC: (time.monotonic(), the way that got data back, or None: failed).
@@ -110,8 +112,10 @@ def count_bytes(way: str, size: int, now: Optional[float] = None) -> None:
 
 def speeds(now: Optional[float] = None) -> Dict[str, int]:
     """{"ws": 2100000, "cf": 640000, ...}: per way, the most bytes per second
-    that came back over SPEED_SPAN_S seconds in a row in the last WINDOW_S
-    (the current, unfinished second left out). Ways with no data are left out."""
+    that came back in the last WINDOW_S (the current, unfinished second left
+    out): over 1 to SPEED_SPAN_S whole seconds in a row with at least
+    SPEED_MIN_BYTES, or, where no stretch had that much, the best SPEED_SPAN_S
+    average. Ways with no data are left out."""
     now = time.monotonic() if now is None else now
     current = int(now)
     result: Dict[str, int] = {}
@@ -120,8 +124,16 @@ def speeds(now: Optional[float] = None) -> Dict[str, int]:
             timed = {t: b for t, b in seconds.items() if now - WINDOW_S <= t < current}
             if not timed:
                 continue
-            best = max(sum(timed.get(t + i, 0) for i in range(SPEED_SPAN_S)) for t in timed)
-            result[way] = best // SPEED_SPAN_S
+            best = 0
+            for t in timed:
+                total = 0
+                for i in range(SPEED_SPAN_S):
+                    total += timed.get(t + i, 0)
+                    if total >= SPEED_MIN_BYTES:
+                        best = max(best, total // (i + 1))
+                if total < SPEED_MIN_BYTES:  # a slow way: its 5 s average
+                    best = max(best, total // SPEED_SPAN_S)
+            result[way] = best
     return result
 
 

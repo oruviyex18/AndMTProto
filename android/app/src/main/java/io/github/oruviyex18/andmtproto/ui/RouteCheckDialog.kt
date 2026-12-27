@@ -107,9 +107,13 @@ internal fun RouteCheckDialog(onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when {
-                    done == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text(stringResource(R.string.route_checking), style = MaterialTheme.typography.bodyMedium)
+                    done == null -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(stringResource(R.string.route_checking), style = MaterialTheme.typography.bodyMedium)
+                        }
+                        // Already known from Telegram's traffic: no need to wait for the check.
+                        if (status.running) SpeedList(status.speeds)
                     }
                     done.isEmpty() -> Text(stringResource(R.string.route_not_running))
                     else -> {

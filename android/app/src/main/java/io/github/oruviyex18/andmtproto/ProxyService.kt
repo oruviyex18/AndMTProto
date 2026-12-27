@@ -110,7 +110,7 @@ class ProxyService : Service() {
      * second until it's back, keeping the CPU awake for nothing.
      */
     private fun applyPoolPause() {
-        ProxyCore.setPoolPaused(screenPaused || networkLost)
+        ProxyCore.setPoolPaused(poolPaused(screenPaused, networkLost))
     }
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -127,6 +127,10 @@ class ProxyService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        // Started with no network at all (airplane mode, or at boot before Wi-Fi is up):
+        // as after a loss, the pool waits and the first network restarts the core.
+        // Set before the callback is registered, so its first report sees it.
+        if (connectivity.activeNetwork == null) networkLost = true
         try {
             connectivity.registerDefaultNetworkCallback(networkCallback)
         } catch (e: RuntimeException) {
@@ -837,3 +841,6 @@ class ProxyService : Service() {
             private set
     }
 }
+
+/** Whether the core's WebSocket pool waits: the screen has been off a while, or there's no network. */
+internal fun poolPaused(screenPaused: Boolean, networkLost: Boolean): Boolean = screenPaused || networkLost
